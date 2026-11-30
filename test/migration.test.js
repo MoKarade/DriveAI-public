@@ -758,3 +758,186 @@ test('reanalyserFichier_ : source reanalyse-ancien consignée dans Actions lors 
     detail: 'reanalyse-ancien',
   }]);
 });
+
+/* ---------- Recherche Drive REST v3, exclusions et plafond quotidien (m2-inconnu) ---------- */
+
+test('estDossierExcluMigration_ & estCandidatMigrationRest_ : filtres déterministes sur archives, Anna, natifs et épinglés', () => {
+  const ctx = ctxMigration(['epingle|PIN1', 'migre|m2-inconnu|DEJA1']);
+
+  assert.strictEqual(ctx.estDossierExcluMigration_('Données & exports'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('Takeout'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('Sauvegardes'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('_Archive'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('Anna'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('00 · Raccourcis & pièces liées'), true);
+  assert.strictEqual(ctx.estDossierExcluMigration_('Banques'), false);
+  assert.strictEqual(ctx.estDossierExcluMigration_('02 · Finances'), false);
+
+  assert.strictEqual(ctx.estCandidatMigrationRest_({ id: 'OK1', name: '2024_Facture_Inconnu.pdf', mimeType: 'application/pdf' }, 'm2-inconnu'), true);
+  assert.strictEqual(ctx.estCandidatMigrationRest_({ id: 'PIN1', name: 'Inconnu.pdf', mimeType: 'application/pdf' }, 'm2-inconnu'), false);
+  assert.strictEqual(ctx.estCandidatMigrationRest_({ id: 'DEJA1', name: 'Inconnu.pdf', mimeType: 'application/pdf' }, 'm2-inconnu'), false);
+  assert.strictEqual(ctx.estCandidatMigrationRest_({ id: 'GDOC1', name: 'Inconnu.gdoc', mimeType: 'application/vnd.google-apps.document' }, 'm2-inconnu'), false);
+  assert.strictEqual(ctx.estCandidatMigrationRest_({ id: 'BIEN1', name: '2024-01-01_Facture_Zephyr.pdf', mimeType: 'application/pdf' }, 'm2-inconnu'), false);
+});
+
+test('collecterAMigrer_ (repli DriveApp) : saute Takeout et Données & exports tout en collectant les dossiers normaux', () => {
+  const ctx = ctxMigration([]);
+  const makeDossierNomme = (nom, fichiers, sousDossiers) => ({
+    getName: () => nom,
+    getFiles: () => iter(fichiers || []),
+    getFolders: () => iter(sousDossiers || []),
+  });
+  const racine = makeDossierNomme('08 · Perso & projets', [
+    fakeFile({ id: 'RACINE1', name: '2023_Doc_Inconnu.pdf', mime: 'application/pdf' }),
+  ], [
+    makeDossierNomme('Données & exports', [], [
+      makeDossierNomme('Takeout', [
+        fakeFile({ id: 'TKO1', name: 'takeout-inconnu.html', mime: 'text/html' }),
+      ]),
+    ]),
+    makeDossierNomme('Anna', [
+      fakeFile({ id: 'ANNA1', name: 'doc_Inconnu.pdf', mime: 'application/pdf' }),
+    ]),
+    makeDossierNomme('Projets', [
+      fakeFile({ id: 'OK2', name: 'notes_Inconnu.pdf', mime: 'application/pdf' }),
+    ]),
+  ]);
+
+  const ids = [];
+  ctx.collecterAMigrer_(racine, ids, 20, () => false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(ids)).sort(), ['OK2', 'RACINE1']);
+});
+
+test('migrerUnePage_ & compterRestantMigration_ (mode REST) : périmètre strict, multi-parents 04, exclusions, convergence et fail-closed', () => {
+  const dossiers = {
+    FICTIF_DOMAINES_02_FINANCES: { name: '02 · Finances', parents: ['RACINE'] },
+    SUB_BANQUES: { name: 'Banques', parents: ['FICTIF_DOMAINES_02_FINANCES'] },
+    FICTIF_DOMAINES_04_IMMIGRATION: { name: '04 · Immigration', parents: ['RACINE'] },
+    SUB_CSQ: { name: 'CSQ', parents: ['FICTIF_DOMAINES_04_IMMIGRATION'] },
+    FICTIF_DOMAINES_06_ETUDES_DIPLOMES: { name: '06 · Études & diplômes', parents: ['RACINE'] },
+    FICTIF_DOMAINES_08_PERSO_PROJETS: { name: '08 · Perso & projets', parents: ['RACINE'] },
+    SUB_EXPORTS: { name: 'Données & exports', parents: ['FICTIF_DOMAINES_08_PERSO_PROJETS'] },
+    SUB_TAKEOUT: { name: 'Takeout', parents: ['SUB_EXPORTS'] },
+    SUB_ANNA: { name: 'Anna', parents: ['FICTIF_DOMAINES_08_PERSO_PROJETS'] },
+    RACINE: { name: 'Mon Drive', parents: [] },
+  };
+  let pagesSimulees = [];
+  let erreurRest = null;
+  const ctx = load(['Config.gs', 'Migration.gs'], {
+    UrlFetchApp: { fetch: () => {} },
+    DriveApp: {
+      getFolderById: (id) => {
+        const d = dossiers[id];
+        if (!d) throw new Error('dossier inconnu ' + id);
+        return {
+          getId: () => id,
+          getName: () => d.name,
+          getParents: () => iter(d.parents.map((pid) => ({ getId: () => pid }))),
+        };
+      },
+    },
+  });
+  ctx.journalInfo_ = () => {};
+  ctx.journalErreur_ = () => {};
+  ctx.indexContient_ = () => false;
+  ctx.urlListeDrive_ = (q, champs, jeton, taille) => 'https://drive.test/files?q=' + encodeURIComponent(q) + '&page=' + (jeton || '0') + '&s=' + taille;
+  ctx.pageListeDrive_ = (url) => {
+    if (erreurRest) throw erreurRest;
+    const idx = url.includes('page=p2') ? 1 : 0;
+    return pagesSimulees[idx] || { files: [], nextPageToken: '' };
+  };
+
+  const migres = [];
+  ctx.migrerFichier_ = (id) => { migres.push(id); return true; };
+
+  pagesSimulees = [
+    {
+      files: [
+        { id: 'OK_FIN', name: '2024_Relevé_Inconnu.pdf', mimeType: 'application/pdf', parents: ['SUB_BANQUES'] },
+        { id: 'EX_IMM', name: 'visa_Inconnu.pdf', mimeType: 'application/pdf', parents: ['SUB_CSQ'] },
+        { id: 'EX_MULTI', name: 'partage_Inconnu.pdf', mimeType: 'application/pdf', parents: ['SUB_BANQUES', 'FICTIF_DOMAINES_04_IMMIGRATION'] },
+        { id: 'EX_06', name: 'releve_Inconnu.pdf', mimeType: 'application/pdf', parents: ['FICTIF_DOMAINES_06_ETUDES_DIPLOMES'] },
+      ],
+      nextPageToken: 'p2',
+    },
+    {
+      files: [
+        { id: 'EX_TKO', name: 'browser_Inconnu.html', mimeType: 'text/html', parents: ['SUB_TAKEOUT'] },
+        { id: 'EX_ANNA', name: 'recu_Inconnu.pdf', mimeType: 'application/pdf', parents: ['SUB_ANNA'] },
+        { id: 'EX_RAC', name: 'racine_Inconnu.pdf', mimeType: 'application/pdf', parents: ['RACINE'] },
+      ],
+      nextPageToken: '',
+    },
+  ];
+
+  // Recensement REST
+  const rec = ctx.compterRestantMigration_(() => false);
+  assert.strictEqual(rec.complet, true);
+  assert.strictEqual(rec.n, 1, 'seul OK_FIN appartient aux domaines autorisés non exclus');
+
+  // Exécution d'une page REST
+  const res = ctx.migrerUnePage_(() => false, { FICTIF_DOMAINES_04_IMMIGRATION: true });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(migres)), ['OK_FIN']);
+  assert.strictEqual(res.collectes, 1);
+  assert.strictEqual(res.traites, 1);
+  assert.strictEqual(res.reste, false);
+
+  // Convergence : 0 candidat éligible → collectes 0, reste false
+  pagesSimulees = [{ files: [], nextPageToken: '' }];
+  const fini = ctx.migrerUnePage_(() => false, { FICTIF_DOMAINES_04_IMMIGRATION: true });
+  assert.strictEqual(fini.collectes, 0);
+  assert.strictEqual(fini.reste, false);
+
+  // Fail-closed sur erreur REST : reste true (jamais faux terminé)
+  erreurRest = new Error('HTTP 503');
+  const ko = ctx.migrerUnePage_(() => false, { FICTIF_DOMAINES_04_IMMIGRATION: true });
+  assert.strictEqual(ko.reste, true);
+});
+
+test('appliquerMigrationTaxonomie_ : respecte le plafond quotidien DriveAI_MIGRATION_JOUR_MS et reprend le lendemain', () => {
+  const mem = {
+    DriveAI_MIGRATION_BARRE_TAG: 'm2-inconnu',
+    DriveAI_MIGRATION_BASE: '3',
+    DriveAI_MIGRATION_TRAITES: '0',
+    DriveAI_MIGRATION_JOUR_MS: '2026/11/30|' + (10 * 60 * 1000),
+  };
+  let dateCourante = '2026/11/30';
+  let appelsPage = 0;
+  let horloge = 1764000000000;
+  const FakeDate = class extends Date {
+    constructor(...a) { super(...(a.length ? a : [horloge])); }
+    static now() { return horloge; }
+  };
+  const ctx = load(['Config.gs', 'Migration.gs'], {
+    Date: FakeDate,
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in mem ? mem[k] : null),
+        setProperty: (k, v) => { mem[k] = String(v); },
+        deleteProperty: (k) => { delete mem[k]; },
+      }),
+    },
+  });
+  ctx.rangementTermine_ = () => true;
+  ctx.dateGmail_ = () => dateCourante;
+  ctx.ensembleDomainesProteges_ = () => ({});
+  ctx.finaliserCompteurCampagne_ = () => {};
+  ctx.journalInfo_ = () => {};
+  ctx.journalErreur_ = () => {};
+  ctx.migrerUnePage_ = () => {
+    appelsPage++;
+    horloge += 1500;
+    return { traites: 0, collectes: 0, reste: false };
+  };
+
+  // Même jour avec plafond atteint → bloqué immédiatement sans appel Drive
+  ctx.appliquerMigrationTaxonomie_(() => false);
+  assert.strictEqual(appelsPage, 0);
+
+  // Lendemain → compteur remis à 0, campagne exécutée et terminée proprement
+  dateCourante = '2026/12/01';
+  ctx.appliquerMigrationTaxonomie_(() => false);
+  assert.strictEqual(appelsPage, 1);
+  assert.strictEqual(mem.DriveAI_MIGRATION, 'm2-inconnu');
+  assert.strictEqual(mem.DriveAI_MIGRATION_JOUR_MS, '2026/12/01|1500');
+});

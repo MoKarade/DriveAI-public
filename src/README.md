@@ -25,7 +25,7 @@
 | `Intake.gs` | Source 2 : dépôt manuel `00 · À trier` (déplacement) |
 | `VeilleDrive.gs` | Veille automatique racine `Mon Drive`, suivi direct Changes API v3, apprentissage auto sur déplacement manuel, adoption/renommage dossiers, pont Drive → Gmail (#8) et catalogue lecture seule (`04`, `Anna`) |
 | `Partages.gs` | Source 3 : fichiers partagés récents (copie, ADR-0005) |
-| `Migration.gs` | Campagne de re-classement de l'existant (#8, gatée par tag) |
+| `Migration.gs` | Campagne de re-classement de l'existant (#8, recherche Drive REST v3 ciblée, exclusions d'archives et plafond quotidien `10 min/j`) |
 | `Ocr.gs` | Extraction de texte (conversion Drive + OCR, REST) |
 | `Llm.gs` | Classification V2 (2 passes Sonnet) et V1 (Haiku, escalade Sonnet bornée) + parsing strict |
 | `Gemini.gs` | Fournisseur Gemini (ADR-0073) : traduction Anthropic ↔ `generateContent` à la frontière réseau, clé `DriveAI_GEMINI_KEY`, sonde `sonderGemini` |

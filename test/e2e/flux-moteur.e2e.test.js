@@ -935,12 +935,18 @@ function creerWorkspaceE2E(opts) {
           }
           const mParent = /'([^']+)' in parents/.exec(q);
           const pid = mParent ? mParent[1] : null;
+          const mName = /name contains '([^']+)'/i.exec(q);
+          const exclutDossiers = q.includes("mimeType != 'application/vnd.google-apps.folder'");
           const matching = [...files.values()]
-            .filter((f) => !f.trashed && (!pid || f.parents.includes(pid)))
+            .filter((f) => !f.trashed &&
+              (!pid || f.parents.includes(pid)) &&
+              (!mName || String(f.name || '').toLowerCase().includes(mName[1].toLowerCase())) &&
+              (!exclutDossiers || f.mimeType !== 'application/vnd.google-apps.folder'))
             .map((f) => ({
               id: f.id,
               name: f.name,
               mimeType: f.mimeType,
+              parents: f.parents.slice(),
               shortcutDetails: f.shortcutDetails || undefined,
             }));
           return reponseHttp(200, { files: matching });

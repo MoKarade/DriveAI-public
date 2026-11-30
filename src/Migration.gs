@@ -23,6 +23,67 @@
 
 /* ---------- Décision PURE (testée) ---------- */
 
+var MIGRATION_PLAFOND_JOUR_MS_ = 10 * 60 * 1000; // plafond quotidien local (10 min/j) : évite de saturer les 78 min/j Google
+var MIGRATION_REST_PAGES_MAX_ = 15;              // borne à 1 500 candidats par tick (< 5 s via Drive REST v3)
+var MIGRATION_DOSSIERS_EXCLUS_ = [
+  'données & exports', 'donnees & exports', 'takeout', 'sauvegardes',
+  '_archive', '_technique', '_doublons', '_médias', '_medias',
+  'restic-pc', 'univers', '00 · raccourcis', '00 · packs', 'anna'
+];
+
+/**
+ * PURE — Vrai si un dossier doit être exclu de la collecte de migration (archives, exports, système, Anna).
+ * @param {string} nom
+ * @return {boolean}
+ */
+function estDossierExcluMigration_(nom) {
+  var n = String(nom || '').trim().toLowerCase();
+  if (!n) return false;
+  if (n.indexOf('00 · raccourcis') === 0) return true;
+  return MIGRATION_DOSSIERS_EXCLUS_.indexOf(n) !== -1;
+}
+
+/**
+ * PURE — Vrai si une métadonnée Drive REST v3 est éligible à la campagne `tag` (« Inconnu »).
+ * @param {Object} meta  { id, name, mimeType }
+ * @param {string} tag
+ * @return {boolean}
+ */
+function estCandidatMigrationRest_(meta, tag) {
+  if (!meta || !meta.id) return false;
+  if (indexContient_('epingle|' + meta.id)) return false;
+  var mime = String(meta.mimeType || '');
+  if (mime.indexOf('application/vnd.google-apps') === 0) return false;
+  if (String(meta.name || '').toLowerCase().indexOf('inconnu') === -1) return false;
+  return !indexContient_('migre|' + tag + '|' + meta.id);
+}
+
+/**
+ * PURE — Consommation quotidienne (ms réelles) de la migration, format `AAAA/MM/JJ|ms`.
+ * @param {Properties} props
+ * @param {string} aujourdhui
+ * @return {number}
+ */
+function budgetJourMigration_(props, aujourdhui) {
+  var brut = String(props.getProperty('DriveAI_MIGRATION_JOUR_MS') || '');
+  var sep = brut.indexOf('|');
+  if (sep === -1) return 0;
+  if (brut.slice(0, sep) !== aujourdhui) return 0;
+  var v = Number(brut.slice(sep + 1));
+  return isFinite(v) && v > 0 ? v : 0;
+}
+
+/**
+ * Détecte si la recherche Drive REST v3 (`Doublons.gs` + `UrlFetchApp`) est disponible.
+ * Préserve le repli `DriveApp` dans les tests unitaires isolés (`Config.gs` + `Migration.gs`).
+ * @return {boolean}
+ */
+function peutUtiliserRechercheRestMigration_() {
+  return typeof urlListeDrive_ === 'function' &&
+    typeof pageListeDrive_ === 'function' &&
+    typeof UrlFetchApp !== 'undefined';
+}
+
 /**
  * Un fichier est à migrer s'il porte « Inconnu » dans son NOM (héritage v1 — plan C28-21 : sous le
  * mur des ~90 min/j de runtime, le périmètre est RÉDUIT au vrai problème ; c26-08 rattrape ensuite
@@ -55,63 +116,79 @@ function appliquerMigrationTaxonomie_(estBudgetDepasse) {
   if (!rangementTermine_()) return; // le grand rangement d'abord (même famille d'arbres)
   if (estBudgetDepasse()) return;
 
-  // SOUS-budget propre à la migration (en plus du garde-temps du tick) : sans lui, chaque tick de
-  // campagne consommerait ~tout BUDGET_MS en OCR+LLM et le quota JOURNALIER d'exécution des triggers
-  // (~90 min/jour, compte gratuit) tomberait en quelques heures — plus d'intake le reste de la journée.
-  // Borné à MIGRATION_BUDGET_MS, la campagne s'étale mais l'intake vivant garde son quota quotidien.
+  var aujourdhui = typeof dateGmail_ === 'function'
+    ? dateGmail_(new Date())
+    : new Date().toISOString().slice(0, 10).replace(/-/g, '/');
+  var consommeJour = budgetJourMigration_(props, aujourdhui);
+  if (consommeJour >= MIGRATION_PLAFOND_JOUR_MS_) return; // plafond quotidien atteint (reprise à minuit)
+
+  // SOUS-budget propre à la migration (en plus du garde-temps du tick et du plafond quotidien) :
+  // borné à MIGRATION_BUDGET_MS et au reliquat du jour pour ne jamais épuiser les ~90 min/j Google.
+  var budgetRun = Math.min(CONFIG.MIGRATION_BUDGET_MS, MIGRATION_PLAFOND_JOUR_MS_ - consommeJour);
   var debutMigration = Date.now();
   var garde = function () {
-    return estBudgetDepasse() || (Date.now() - debutMigration) > CONFIG.MIGRATION_BUDGET_MS;
+    return estBudgetDepasse() || (Date.now() - debutMigration) > budgetRun;
   };
 
-  // Nouveau tag = nouvelle campagne → barre VIERGE (leçon §7 « le seuil va dans la clé » : sans ce
-  // reset, une future m2 hériterait de la barre figée à 100 % de m1 et sauterait son recensement).
-  if (props.getProperty('DriveAI_MIGRATION_BARRE_TAG') !== CONFIG.MIGRATION_TAG) {
-    props.deleteProperty('DriveAI_MIGRATION_BASE');
-    props.deleteProperty('DriveAI_MIGRATION_TRAITES');
-    props.deleteProperty('DriveAI_MIGRATION_RECENS');
-    props.setProperty('DriveAI_MIGRATION_BARRE_TAG', CONFIG.MIGRATION_TAG);
-  }
-
-  // PHASE RECENSEMENT (C28-18, leçon « barre de masse ») : la BASE de la barre se pose dans des
-  // ticks DÉDIÉS (ce tick ne migre pas — un comptage en concurrence du traitement ne finirait
-  // jamais). Filet : après RANGEMENT_RECENS_ESSAIS_MAX passes incomplètes, le compte PARTIEL est
-  // accepté — la campagne n'est JAMAIS bloquée par sa barre (re-base + finalisation corrigent).
-  if (props.getProperty('DriveAI_MIGRATION_BASE') === null) {
-    var essaisRecens = Number(props.getProperty('DriveAI_MIGRATION_RECENS')) || 0;
-    var rec = compterRestantMigration_(garde);
-    if (!rec.complet && essaisRecens + 1 < CONFIG.RANGEMENT_RECENS_ESSAIS_MAX) {
-      props.setProperty('DriveAI_MIGRATION_RECENS', String(essaisRecens + 1)); // partiel → réessai
-      return;
+  try {
+    // Nouveau tag = nouvelle campagne → barre VIERGE (leçon §7 « le seuil va dans la clé » : sans ce
+    // reset, une future m2 hériterait de la barre figée à 100 % de m1 et sauterait son recensement).
+    if (props.getProperty('DriveAI_MIGRATION_BARRE_TAG') !== CONFIG.MIGRATION_TAG) {
+      props.deleteProperty('DriveAI_MIGRATION_BASE');
+      props.deleteProperty('DriveAI_MIGRATION_TRAITES');
+      props.deleteProperty('DriveAI_MIGRATION_RECENS');
+      props.setProperty('DriveAI_MIGRATION_BARRE_TAG', CONFIG.MIGRATION_TAG);
     }
-    props.setProperty('DriveAI_MIGRATION_BASE', String(rec.n || 0)); // complet, ou partiel accepté
-    props.setProperty('DriveAI_MIGRATION_TRAITES', '0');
-    props.deleteProperty('DriveAI_MIGRATION_RECENS'); // compteur d'essais soldé avec le recensement
-    return; // tick dédié : la migration reprend au tick suivant
-  }
 
-  var r = migrerUnePage_(garde, ensembleDomainesProteges_());
-  if (r.traites) {
-    majCompteurCampagne_('DriveAI_MIGRATION', r.traites); // barre (C28-18) — Properties seules
-    journalInfo_('Migration', r.traites + ' document(s) re-classé(s) vers la nouvelle taxonomie (campagne « ' +
-      CONFIG.MIGRATION_TAG + ' »).');
-  }
-  // Terminé SEULEMENT quand une passe complète (non interrompue, sans erreur) ne collecte plus rien.
-  if (!r.reste && r.collectes === 0) {
-    props.setProperty('DriveAI_MIGRATION', CONFIG.MIGRATION_TAG);
-    finaliserCompteurCampagne_('DriveAI_MIGRATION'); // barre à 100 % sur le VRAI signal de fin
-    journalInfo_('Migration', 'Migration vers la nouvelle taxonomie terminée (tag « ' + CONFIG.MIGRATION_TAG + ' »).');
+    // PHASE RECENSEMENT (C28-18, leçon « barre de masse ») : la BASE de la barre se pose dans des
+    // ticks DÉDIÉS (ce tick ne migre pas — un comptage en concurrence du traitement ne finirait
+    // jamais). Filet : après RANGEMENT_RECENS_ESSAIS_MAX passes incomplètes, le compte PARTIEL est
+    // accepté — la campagne n'est JAMAIS bloquée par sa barre (re-base + finalisation corrigent).
+    if (props.getProperty('DriveAI_MIGRATION_BASE') === null) {
+      var essaisRecens = Number(props.getProperty('DriveAI_MIGRATION_RECENS')) || 0;
+      var rec = compterRestantMigration_(garde);
+      if (!rec.complet && essaisRecens + 1 < CONFIG.RANGEMENT_RECENS_ESSAIS_MAX) {
+        props.setProperty('DriveAI_MIGRATION_RECENS', String(essaisRecens + 1)); // partiel → réessai
+        return;
+      }
+      props.setProperty('DriveAI_MIGRATION_BASE', String(rec.n || 0)); // complet, ou partiel accepté
+      props.setProperty('DriveAI_MIGRATION_TRAITES', '0');
+      props.deleteProperty('DriveAI_MIGRATION_RECENS'); // compteur d'essais soldé avec le recensement
+      return; // tick dédié : la migration reprend au tick suivant
+    }
+
+    var r = migrerUnePage_(garde, ensembleDomainesProteges_());
+    if (r.traites) {
+      majCompteurCampagne_('DriveAI_MIGRATION', r.traites); // barre (C28-18) — Properties seules
+      journalInfo_('Migration', r.traites + ' document(s) re-classé(s) vers la nouvelle taxonomie (campagne « ' +
+        CONFIG.MIGRATION_TAG + ' »).');
+    }
+    // Terminé SEULEMENT quand une passe complète (non interrompue, sans erreur) ne collecte plus rien.
+    if (!r.reste && r.collectes === 0) {
+      props.setProperty('DriveAI_MIGRATION', CONFIG.MIGRATION_TAG);
+      finaliserCompteurCampagne_('DriveAI_MIGRATION'); // barre à 100 % sur le VRAI signal de fin
+      journalInfo_('Migration', 'Migration vers la nouvelle taxonomie terminée (tag « ' + CONFIG.MIGRATION_TAG + ' »).');
+    }
+  } finally {
+    try {
+      props.setProperty('DriveAI_MIGRATION_JOUR_MS',
+        aujourdhui + '|' + (consommeJour + (Date.now() - debutMigration)));
+    } catch (e) { /* blip Properties : ne jamais avorter le tick */ }
   }
 }
 
 /**
  * Recense (compte, sans rien toucher) les documents RESTANT à migrer — même périmètre exact que
- * `migrerUnePage_` (domaines fixes non protégés, hors cibles C26-08), même prédicat `estAMigrer_`
- * (léger : mime + lookup O(1) sur le cache Index). Borné par le garde (sous-budget migration).
+ * `migrerUnePage_` (domaines fixes non protégés, hors cibles C26-08), même prédicat (REST v3 si
+ * disponible, repli `DriveApp` en test unitaire isolé). Borné par le garde.
  * @param {function():boolean} estBudgetDepasse
  * @return {{n:number, complet:boolean}}
  */
 function compterRestantMigration_(estBudgetDepasse) {
+  if (peutUtiliserRechercheRestMigration_()) {
+    var recRest = collecterMigrationRest_(20000, estBudgetDepasse, null);
+    return { n: recRest.ids.length, complet: recRest.complet && !recRest.erreur };
+  }
   var etat = { n: 0, complet: true };
   var domaines = Object.keys(CONFIG.DOMAINES);
   for (var d = 0; d < domaines.length; d++) {
@@ -177,9 +254,137 @@ function compterCampagneDossier_(dossier, etat, estBudgetDepasse, predicat, recu
   var fo = dossier.getFolders();
   while (fo.hasNext()) {
     if (estBudgetDepasse()) { etat.complet = false; return; }
-    compterCampagneDossier_(fo.next(), etat, estBudgetDepasse, predicat, recursif);
+    var sub = fo.next();
+    try {
+      if (sub && typeof sub.getName === 'function' && estDossierExcluMigration_(sub.getName())) continue;
+    } catch (e) { /* illisible : ignoré */ }
+    compterCampagneDossier_(sub, etat, estBudgetDepasse, predicat, recursif);
     if (!etat.complet) return;
   }
+}
+
+/**
+ * Vérifie si un fichier (via ses `parents` REST) appartient à au moins un domaine autorisé
+ * tout en n'ayant AUCUN ancêtre protégé ou exclu (multi-parents strict, fail-closed, mémoïsé).
+ * @param {string[]} parents
+ * @param {Object} idsAutorises
+ * @param {Object} idsProteges
+ * @param {Object} memo  cache `{ folderId: { autorise: boolean, interdit: boolean } }`
+ * @return {boolean}
+ */
+function estSousDomaineMigrationAutorise_(parents, idsAutorises, idsProteges, memo) {
+  if (!parents || !parents.length) return false;
+  function analyserDossier_(fid, pile, profondeur) {
+    if (memo[fid]) return memo[fid];
+    if (profondeur > 20 || pile[fid]) return { autorise: false, interdit: true };
+    if (idsProteges[fid]) {
+      memo[fid] = { autorise: false, interdit: true };
+      return memo[fid];
+    }
+    if (idsAutorises[fid]) {
+      memo[fid] = { autorise: true, interdit: false };
+      return memo[fid];
+    }
+    pile[fid] = true;
+    var autorise = false;
+    var interdit = false;
+    try {
+      var dossier = DriveApp.getFolderById(fid);
+      if (typeof dossier.getName === 'function' && estDossierExcluMigration_(dossier.getName())) {
+        memo[fid] = { autorise: false, interdit: true };
+        delete pile[fid];
+        return memo[fid];
+      }
+      var iter = dossier.getParents();
+      while (iter.hasNext()) {
+        var parent = iter.next();
+        var pid = parent && typeof parent.getId === 'function' ? parent.getId() : '';
+        if (!pid) { interdit = true; break; }
+        var res = analyserDossier_(pid, pile, profondeur + 1);
+        if (res.interdit) { interdit = true; break; }
+        if (res.autorise) autorise = true;
+      }
+    } catch (e) {
+      interdit = true; // fail-closed : parent illisible → jamais touché
+    }
+    delete pile[fid];
+    memo[fid] = { autorise: autorise && !interdit, interdit: interdit };
+    return memo[fid];
+  }
+
+  var auMoinsUnAutorise = false;
+  for (var i = 0; i < parents.length; i++) {
+    var r = analyserDossier_(parents[i], {}, 0);
+    if (r.interdit) return false;
+    if (r.autorise) auMoinsUnAutorise = true;
+  }
+  return auMoinsUnAutorise;
+}
+
+/**
+ * Collecte bornée des candidats `m2-inconnu` via recherche Drive REST v3 (`name contains 'Inconnu'`),
+ * en filtrant strictement par périmètre de domaines autorisés et exclusions.
+ * @param {number} max
+ * @param {function():boolean} estBudgetDepasse
+ * @param {Object|null} proteges
+ * @return {{ids:string[], complet:boolean, erreur:boolean}}
+ */
+function collecterMigrationRest_(max, estBudgetDepasse, proteges) {
+  var idsAutorises = {};
+  var idsProteges = {};
+  if (proteges) {
+    Object.keys(proteges).forEach(function (k) { if (proteges[k]) idsProteges[k] = true; });
+  } else if (typeof ensembleDomainesProteges_ === 'function') {
+    var def = ensembleDomainesProteges_();
+    Object.keys(def).forEach(function (k) { if (def[k]) idsProteges[k] = true; });
+  }
+  var ciblesReanalyse = CONFIG.REANALYSE_CIBLES || [];
+  var domaines = Object.keys(CONFIG.DOMAINES);
+  for (var d = 0; d < domaines.length; d++) {
+    var dom = domaines[d];
+    var domId = CONFIG.DOMAINES[dom];
+    if (!domId) continue;
+    if (CONFIG.DOMAINES_PROTEGES.indexOf(dom) !== -1) {
+      idsProteges[domId] = true;
+    } else if (ciblesReanalyse.indexOf(dom) === -1) {
+      idsAutorises[domId] = true;
+    }
+  }
+
+  var q = "name contains 'Inconnu' and trashed = false and mimeType != 'application/vnd.google-apps.folder'";
+  var champs = 'nextPageToken,files(id,name,mimeType,parents)';
+  var ids = [];
+  var vus = {};
+  var memo = {};
+  var jeton = '';
+  var pages = 0;
+  var interrompue = false;
+
+  try {
+    do {
+      if (estBudgetDepasse()) { interrompue = true; break; }
+      var url = urlListeDrive_(q, champs, jeton, 100);
+      var page = pageListeDrive_(url);
+      var fichiers = page.files || [];
+      for (var i = 0; i < fichiers.length && ids.length < max; i++) {
+        if (estBudgetDepasse()) { interrompue = true; break; }
+        var item = fichiers[i];
+        if (!item || !item.id || vus[item.id]) continue;
+        vus[item.id] = true;
+        if (!estCandidatMigrationRest_(item, CONFIG.MIGRATION_TAG)) continue;
+        if (estSousDomaineMigrationAutorise_(item.parents, idsAutorises, idsProteges, memo)) {
+          ids.push(item.id);
+        }
+      }
+      jeton = page.nextPageToken || '';
+      pages++;
+    } while (jeton && pages < MIGRATION_REST_PAGES_MAX_ && ids.length < max && !interrompue);
+  } catch (e) {
+    journalErreur_('Migration', 'Recherche REST migration : ' + e);
+    return { ids: ids, complet: false, erreur: true };
+  }
+
+  return { ids: ids, complet: !interrompue && !jeton && ids.length < max, erreur: false };
 }
 
 /**
@@ -193,28 +398,36 @@ function compterCampagneDossier_(dossier, etat, estBudgetDepasse, predicat, recu
 function migrerUnePage_(estBudgetDepasse, proteges) {
   var ids = [];
   var erreurCollecte = false;
+  var interrompue = false;
 
-  // Domaines FIXES non protégés seulement. Les domaines AUTO (07·Santé) sont nés du pipeline
-  // post-refonte : leur contenu est déjà à la nouvelle taxonomie (et `getFolderById(undefined)`
-  // lèverait — même piège que le rangement, cf. P1-17). `_Doublons`/`_Technique`/files d'attente
-  // ne sont pas des domaines : jamais parcourus.
-  var domaines = Object.keys(CONFIG.DOMAINES);
-  for (var d = 0; d < domaines.length && ids.length < CONFIG.MIGRATION_MAX_PAR_RUN; d++) {
-    if (estBudgetDepasse()) break;
-    var dom = domaines[d];
-    if (CONFIG.DOMAINES_PROTEGES.indexOf(dom) !== -1) continue; // zone protégée : intouchée
-    // Territoires C26-08 (ADR-0018) : ces domaines sont re-analysés en V2 par la campagne dédiée —
-    // les laisser à m1 paierait DEUX analyses (v1 puis v2) sur les mêmes fichiers.
-    if ((CONFIG.REANALYSE_CIBLES || []).indexOf(dom) !== -1) continue;
-    try {
-      collecterAMigrer_(DriveApp.getFolderById(CONFIG.DOMAINES[dom]), ids, CONFIG.MIGRATION_MAX_PAR_RUN, estBudgetDepasse);
-    } catch (e) {
-      erreurCollecte = true;
-      journalErreur_('Migration', 'Domaine inaccessible (' + dom + ') : ' + e);
+  if (peutUtiliserRechercheRestMigration_()) {
+    var col = collecterMigrationRest_(CONFIG.MIGRATION_MAX_PAR_RUN, estBudgetDepasse, proteges);
+    ids = col.ids;
+    erreurCollecte = col.erreur;
+    interrompue = estBudgetDepasse() || !col.complet;
+  } else {
+    // Domaines FIXES non protégés seulement. Les domaines AUTO (07·Santé) sont nés du pipeline
+    // post-refonte : leur contenu est déjà à la nouvelle taxonomie (et `getFolderById(undefined)`
+    // lèverait — même piège que le rangement, cf. P1-17). `_Doublons`/`_Technique`/files d'attente
+    // ne sont pas des domaines : jamais parcourus.
+    var domaines = Object.keys(CONFIG.DOMAINES);
+    for (var d = 0; d < domaines.length && ids.length < CONFIG.MIGRATION_MAX_PAR_RUN; d++) {
+      if (estBudgetDepasse()) break;
+      var dom = domaines[d];
+      if (CONFIG.DOMAINES_PROTEGES.indexOf(dom) !== -1) continue; // zone protégée : intouchée
+      // Territoires C26-08 (ADR-0018) : ces domaines sont re-analysés en V2 par la campagne dédiée —
+      // les laisser à m1 paierait DEUX analyses (v1 puis v2) sur les mêmes fichiers.
+      if ((CONFIG.REANALYSE_CIBLES || []).indexOf(dom) !== -1) continue;
+      try {
+        collecterAMigrer_(DriveApp.getFolderById(CONFIG.DOMAINES[dom]), ids, CONFIG.MIGRATION_MAX_PAR_RUN, estBudgetDepasse);
+      } catch (e) {
+        erreurCollecte = true;
+        journalErreur_('Migration', 'Domaine inaccessible (' + dom + ') : ' + e);
+      }
     }
+    interrompue = estBudgetDepasse();
   }
 
-  var interrompue = estBudgetDepasse();
   var n = 0;
   for (var i = 0; i < ids.length; i++) {
     if (estBudgetDepasse()) { interrompue = true; break; }
@@ -257,7 +470,11 @@ function collecterAMigrer_(dossier, ids, max, estBudgetDepasse) {
   var fo = dossier.getFolders();
   while (fo.hasNext() && ids.length < max) {
     if (estBudgetDepasse()) return;
-    collecterAMigrer_(fo.next(), ids, max, estBudgetDepasse);
+    var sub = fo.next();
+    try {
+      if (sub && typeof sub.getName === 'function' && estDossierExcluMigration_(sub.getName())) continue;
+    } catch (e) { /* illisible : ignoré */ }
+    collecterAMigrer_(sub, ids, max, estBudgetDepasse);
   }
 }
 
