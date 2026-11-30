@@ -21,6 +21,18 @@ test('extraireEcheanceAgenda_ : valide AAAA-MM-JJ future dans l horizon et rejet
   assert.strictEqual(c.extraireEcheanceAgenda_(null, ref), '');
 });
 
+test('lendemainIsoAgenda_ : calcule la date exclusive J+1 (fin de mois, bissextile, fin d année)', () => {
+  const c = load(['Config.gs', 'Agenda.gs']);
+
+  assert.strictEqual(c.lendemainIsoAgenda_('2026-11-30'), '2026-12-01');
+  assert.strictEqual(c.lendemainIsoAgenda_('2024-02-28'), '2024-02-29');
+  assert.strictEqual(c.lendemainIsoAgenda_('2024-02-29'), '2024-03-01');
+  assert.strictEqual(c.lendemainIsoAgenda_('2026-02-28'), '2026-03-01');
+  assert.strictEqual(c.lendemainIsoAgenda_('2026-12-31'), '2027-01-01');
+  assert.strictEqual(c.lendemainIsoAgenda_('2026-02-30'), '');
+  assert.strictEqual(c.lendemainIsoAgenda_('invalide'), '');
+});
+
 test('construireTitreAgenda_ : masque les détails en zone protégée (ADR-0007)', () => {
   const c = load(['Config.gs', 'Agenda.gs']);
 
@@ -49,13 +61,24 @@ test('creerRappelEcheanceAgenda_ : idempotence, plafond, frein budget, filtres e
     indexAjouter_: (k, v) => { index[k] = v; },
     enregistrerAction_: (t, cible, av, ap, det) => { actions.push({ t, cible, av, ap: plain(ap), det }); },
     journalErreur_: (s, m) => { erreurs.push([s, m]); },
-    CalendarApp: {
-      getDefaultCalendar: () => ({
-        createAllDayEvent: (titre, date, opts) => {
-          events.push({ titre, date, opts });
-          return { getId: () => 'evt-' + events.length };
-        },
-      }),
+    ScriptApp: { getOAuthToken: () => 'JETON_FICTIF' },
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        const body = JSON.parse(opts && opts.payload ? opts.payload : '{}');
+        events.push({
+          url,
+          method: opts && opts.method,
+          auth: opts && opts.headers && opts.headers.Authorization,
+          titre: body.summary,
+          date: body.start && body.start.date,
+          endDate: body.end && body.end.date,
+          description: body.description,
+        });
+        return {
+          getResponseCode: () => 200,
+          getContentText: () => JSON.stringify({ id: 'evt-' + events.length }),
+        };
+      },
     },
   });
 
@@ -82,8 +105,13 @@ test('creerRappelEcheanceAgenda_ : idempotence, plafond, frein budget, filtres e
   const id1 = c.creerRappelEcheanceAgenda_('fil-1', { echeance: '2026-12-10', resume: 'Payer loyer' }, baseOpts);
   assert.strictEqual(id1, 'evt-1');
   assert.strictEqual(events.length, 1);
+  assert.strictEqual(events[0].url, 'https://www.googleapis.com/calendar/v3/calendars/primary/events');
+  assert.strictEqual(events[0].method, 'post');
+  assert.strictEqual(events[0].auth, 'Bearer JETON_FICTIF');
   assert.strictEqual(events[0].titre, 'DriveAI · Finance — Payer loyer');
-  assert.ok(events[0].opts.description.includes('Lien Gmail :'));
+  assert.strictEqual(events[0].date, '2026-12-10');
+  assert.strictEqual(events[0].endDate, '2026-12-11');
+  assert.ok(events[0].description.includes('Lien Gmail :'));
   assert.strictEqual(actions.length, 1);
   assert.strictEqual(actions[0].t, 'agenda-creer');
   assert.strictEqual(actions[0].ap.date, '2026-12-10');
@@ -98,9 +126,11 @@ test('creerRappelEcheanceAgenda_ : idempotence, plafond, frein budget, filtres e
   assert.strictEqual(c.creerRappelEcheanceAgenda_('fil-4', { echeance: '2026-12-13', resume: 'Trop' }, baseOpts), '');
   assert.strictEqual(events.length, 3);
 
-  // Panne CalendarApp (ex. scope non ré-autorisé) → 1 erreur/run max, ne lève jamais
+  // Panne HTTP Calendar REST v3 → 1 erreur/run max, ne lève jamais
   c.reinitialiserAgendaRun_();
-  c.CalendarApp = { getDefaultCalendar: () => { throw new Error('Permission Calendar manquante'); } };
+  c.UrlFetchApp = {
+    fetch: () => ({ getResponseCode: () => 403, getContentText: () => '{"error":{"message":"forbidden"}}' }),
+  };
   assert.strictEqual(c.creerRappelEcheanceAgenda_('fil-5', { echeance: '2026-12-15' }, baseOpts), '');
   assert.strictEqual(c.creerRappelEcheanceAgenda_('fil-6', { echeance: '2026-12-16' }, baseOpts), '');
   assert.strictEqual(erreurs.length, 1, 'une seule erreur journalisée par run');
@@ -129,13 +159,22 @@ test('creerRappelExpirationAgenda_ : J-90/J-30 idempotents (agenda-exp|), lien D
     indexContient_: (k) => !!index[k],
     indexAjouter_: (k, v) => { index[k] = v; },
     enregistrerAction_: (t, cible, av, ap, det) => { actions.push({ t, cible, ap: plain(ap), det }); },
-    CalendarApp: {
-      getDefaultCalendar: () => ({
-        createAllDayEvent: (titre, date, opts) => {
-          events.push({ titre, date, description: opts && opts.description });
-          return { getId: () => 'evt-exp-' + events.length };
-        },
-      }),
+    ScriptApp: { getOAuthToken: () => 'JETON_FICTIF' },
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        const body = JSON.parse(opts && opts.payload ? opts.payload : '{}');
+        events.push({
+          url,
+          titre: body.summary,
+          date: body.start && body.start.date,
+          endDate: body.end && body.end.date,
+          description: body.description,
+        });
+        return {
+          getResponseCode: () => 200,
+          getContentText: () => JSON.stringify({ id: 'evt-exp-' + events.length }),
+        };
+      },
     },
   });
   c.reinitialiserAgendaRun_();

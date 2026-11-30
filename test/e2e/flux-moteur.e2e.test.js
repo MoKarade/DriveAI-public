@@ -775,14 +775,6 @@ function creerWorkspaceE2E(opts) {
     MailApp: {
       sendEmail: () => { spies.mailsSent++; },
     },
-    CalendarApp: {
-      getDefaultCalendar: () => ({
-        createAllDayEvent: (titre, date, o) => {
-          spies.calendarEvents.push({ titre, date, description: o && o.description });
-          return { getId: () => 'evt-e2e-' + spies.calendarEvents.length };
-        },
-      }),
-    },
     FormApp: {
       openById: () => ({ getResponses: () => [] }),
       create: () => ({
@@ -899,6 +891,17 @@ function creerWorkspaceE2E(opts) {
             changes: hooks.driveChanges || [],
             newStartPageToken: hooks.changesNextToken || '2',
           });
+        }
+
+        // 3c) Calendar REST v3 (Agenda.gs)
+        if (String(url).startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events') && method === 'POST') {
+          const body = JSON.parse(payloadStr || '{}');
+          spies.calendarEvents.push({
+            titre: body.summary,
+            date: body.start && body.start.date,
+            description: body.description || '',
+          });
+          return reponseHttp(200, { id: 'evt-e2e-' + spies.calendarEvents.length });
         }
 
         // 4) Drive Files collection (GET list / POST shortcut)

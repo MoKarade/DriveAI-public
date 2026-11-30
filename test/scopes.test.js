@@ -39,7 +39,7 @@ const PREUVES = {
   // Retirés le 19/08 (ADR-0041 §5) : les créations Tasks/Calendar passaient par le jeton OAuth du
   // projet hubperso, jamais par celui du script ; la création elle-même est retirée (ADR-0074).
   'https://www.googleapis.com/auth/tasks': /TasksApp\./,
-  'https://www.googleapis.com/auth/calendar.events': /CalendarApp\./,
+  'https://www.googleapis.com/auth/calendar.events': /googleapis\.com\/calendar\/v3\/calendars\//,
 };
 
 test('appsscript.json : chaque scope DÉCLARÉ a un consommateur réel dans src/', () => {
