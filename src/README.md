@@ -20,7 +20,7 @@
 | `Gmail.gs` | Source 1 : PJ des mails récents (lecture seule) et suspension sur quota Gmail |
 | `TriGmail.gs` | Tri natif Gmail (libellés existants, archivage après lecture, audit sujet+corps, contexte Drive pont #8) |
 | `Libelles.gs` | Bascule et remplacement avec preuves des libellés Gmail (sous 10 principaux / 50 max, ADR-0081) |
-| `Agenda.gs` | Rappels d'échéance automatiques dans Google Agenda (`CalendarApp`, idempotence `Index`, journal `Actions`, ADR-0081) |
+| `Agenda.gs` | Rappels d'échéance automatiques dans Google Agenda (REST v3 via `UrlFetchApp`, idempotence `Index`, journal `Actions`, ADR-0081) |
 | `DossiersVie.gs` | Carte des dossiers de vie existants (`Index` + cache direct `DriveAI_DOSSIERS_VIE_DIRECTS` 80 LRU), pont Drive → Gmail (`DriveAI_PONT_DRIVE_GMAIL` 50 LRU) et liens mails ↔ Drive (`Liens`, ADR-0081) |
 | `Intake.gs` | Source 2 : dépôt manuel `00 · À trier` (déplacement) |
 | `VeilleDrive.gs` | Veille automatique racine `Mon Drive`, suivi direct Changes API v3, apprentissage auto sur déplacement manuel, adoption/renommage dossiers, pont Drive → Gmail (#8) et catalogue lecture seule (`04`, `Anna`) |

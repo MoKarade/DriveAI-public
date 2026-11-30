@@ -65,6 +65,51 @@ function construireTitreAgenda_(analyse, categorie, zoneProtegee) {
 }
 
 /**
+ * Retourne le lendemain d'une date ISO `"AAAA-MM-JJ"` au même format (fin exclusive Calendar v3). PURE.
+ * @param {string} dateIso
+ * @return {string}
+ */
+function lendemainIsoAgenda_(dateIso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateIso || '').trim());
+  if (!m) return '';
+  var an = Number(m[1]), mois = Number(m[2]), jour = Number(m[3]);
+  var d = new Date(Date.UTC(an, mois - 1, jour));
+  if (d.getUTCFullYear() !== an || d.getUTCMonth() !== mois - 1 || d.getUTCDate() !== jour) return '';
+  return new Date(Date.UTC(an, mois - 1, jour + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * Crée un événement journée entière via Calendar REST v3 (`UrlFetchApp`, scope `calendar.events`, sans service avancé).
+ * @param {string} titre
+ * @param {string} dateIso
+ * @param {string} desc
+ * @return {string} identifiant d'événement créé
+ */
+function creerEvenementJourneeAgenda_(titre, dateIso, desc) {
+  var finIso = lendemainIsoAgenda_(dateIso);
+  if (!finIso) throw new Error('Date Agenda invalide : ' + dateIso);
+  var ressource = {
+    summary: titre,
+    start: { date: dateIso },
+    end: { date: finIso }
+  };
+  if (desc) ressource.description = desc;
+  var rep = UrlFetchApp.fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify(ressource),
+    muteHttpExceptions: true
+  });
+  var code = rep.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error('Calendar REST HTTP ' + code + ' : ' + String(rep.getContentText() || '').slice(0, 200));
+  }
+  var data = JSON.parse(rep.getContentText() || '{}');
+  return data && data.id ? String(data.id) : '';
+}
+
+/**
  * Crée un rappel journée entière dans Google Agenda si l'échéance et toutes les gardes passent.
  * Défauts locaux (`AGENDA_ACTIF = true`, `AGENDA_MAX_PAR_RUN = 3`, `AGENDA_HORIZON_JOURS = 365`), surchargeables via `CONFIG`.
  * Idempotent via `Index`, journalisé dans `Actions`, jamais bloquant pour `tri-gmail`.
@@ -88,14 +133,10 @@ function creerRappelEcheanceAgenda_(filId, analyse, opts) {
   if (typeof indexContient_ === 'function' && indexContient_(cle)) return '';
 
   var titre = construireTitreAgenda_(analyse, opts.categorie, !!opts.zoneProtegee);
-  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(echeance);
-  var dateEvt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   var desc = typeof lienGmail_ === 'function' ? ('Lien Gmail : ' + lienGmail_(filId)) : '';
 
   try {
-    var cal = CalendarApp.getDefaultCalendar();
-    var ev = cal.createAllDayEvent(titre, dateEvt, desc ? { description: desc } : {});
-    var eventId = ev && typeof ev.getId === 'function' ? String(ev.getId() || '') : '';
+    var eventId = creerEvenementJourneeAgenda_(titre, echeance, desc);
     _agendaCreesCeRun++;
     if (typeof indexAjouter_ === 'function') {
       indexAjouter_(cle, {
@@ -114,7 +155,7 @@ function creerRappelEcheanceAgenda_(filId, analyse, opts) {
     if (!_agendaErreurSignaleeRun) {
       _agendaErreurSignaleeRun = true;
       if (typeof journalErreur_ === 'function') {
-        journalErreur_('Agenda', 'Autorisation Google Agenda requise (ré-autoriser le script une fois) : ' + e);
+        journalErreur_('Agenda', 'Création de rappel Google Agenda impossible : ' + e);
       }
     }
     return '';
@@ -137,17 +178,16 @@ function creerRappelExpirationAgenda_(signal, jalonJours, opts) {
   var titre = (zoneProt ? ('DriveAI · Échéance document à vérifier (J-' + jalon + ')')
     : ('DriveAI · Expiration ' + (cat || 'document') + (fourn ? ' — ' + fourn : '') + ' (J-' + jalon + ')')).slice(0, 80);
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(exp), refUtc = Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), ref.getUTCDate());
-  var dEvt = new Date(Math.max(refUtc, Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - jalon * 86400000));
-  var dateEvt = new Date(dEvt.getUTCFullYear(), dEvt.getUTCMonth(), dEvt.getUTCDate()), desc = 'Lien Drive : https://drive.google.com/file/d/' + encodeURIComponent(signal.fileId) + '/view';
+  var dateEvtIso = new Date(Math.max(refUtc, Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - jalon * 86400000)).toISOString().slice(0, 10);
+  var desc = 'Lien Drive : https://drive.google.com/file/d/' + encodeURIComponent(signal.fileId) + '/view';
   try {
-    var ev = CalendarApp.getDefaultCalendar().createAllDayEvent(titre, dateEvt, { description: desc });
-    var eventId = ev && typeof ev.getId === 'function' ? String(ev.getId() || '') : '';
+    var eventId = creerEvenementJourneeAgenda_(titre, dateEvtIso, desc);
     _agendaCreesCeRun++;
     if (typeof indexAjouter_ === 'function') indexAjouter_(cle, { statut: 'agenda', nom: titre, domaine: zoneProt ? 'Zone protégée' : (dom || cat), chemin: exp });
-    if (typeof enregistrerAction_ === 'function') enregistrerAction_('agenda-creer', eventId || ('evt-' + signal.fileId), '', { titre: titre, date: dEvt.toISOString().slice(0, 10), jalon: 'J-' + jalon }, 'file:' + signal.fileId);
+    if (typeof enregistrerAction_ === 'function') enregistrerAction_('agenda-creer', eventId || ('evt-' + signal.fileId), '', { titre: titre, date: dateEvtIso, jalon: 'J-' + jalon }, 'file:' + signal.fileId);
     return eventId || cle;
   } catch (e) {
-    if (!_agendaErreurSignaleeRun) { _agendaErreurSignaleeRun = true; if (typeof journalErreur_ === 'function') journalErreur_('Agenda', 'Autorisation Google Agenda requise (ré-autoriser le script une fois) : ' + e); }
+    if (!_agendaErreurSignaleeRun) { _agendaErreurSignaleeRun = true; if (typeof journalErreur_ === 'function') journalErreur_('Agenda', 'Création de rappel Google Agenda impossible : ' + e); }
     return '';
   }
 }

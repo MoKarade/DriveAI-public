@@ -83,13 +83,22 @@ function ctxSignaux(opts) {
         };
       },
     },
-    CalendarApp: {
-      getDefaultCalendar: () => ({
-        createAllDayEvent: (titre, date, o) => {
-          events.push({ titre, date, description: o && o.description });
-          return { getId: () => 'evt-' + events.length };
-        },
-      }),
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        if (String(url).startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events')) {
+          const body = JSON.parse(opts && opts.payload ? opts.payload : '{}');
+          events.push({
+            titre: body.summary,
+            date: body.start && body.start.date,
+            description: body.description || '',
+          });
+          return {
+            getResponseCode: () => 200,
+            getContentText: () => JSON.stringify({ id: 'evt-' + events.length }),
+          };
+        }
+        return { getResponseCode: () => 404, getContentText: () => '{}' };
+      },
     },
     Utilities: {
       newBlob: (s) => ({ getBytes: () => Buffer.from(String(s || '')), getDataAsString: () => String(s || '') }),
