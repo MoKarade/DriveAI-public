@@ -160,6 +160,31 @@ describe('refresh', () => {
     expect(JSON.parse(b.corps).erreur).toBe('invalid_grant');
     expect(poseDans(b)).toContain('Max-Age=0');
   });
+  it('erreur transitoire Google → 503 sans effacer le cookie ; rotation du refresh_token → __session mis à jour', async () => {
+    const transitoire = faux();
+    await refresh(
+      POST(sessionDe('marc.exemple@gmail.com')),
+      transitoire,
+      CFG,
+      google({ rafraichir: vi.fn().mockResolvedValue({ error: 'HTTP 503' }) }),
+    );
+    expect(transitoire.statusCode).toBe(503);
+    expect(poseDans(transitoire)).toBe('');
+
+    const rotation = faux();
+    await refresh(
+      POST(sessionDe('marc.exemple@gmail.com')),
+      rotation,
+      CFG,
+      google({ rafraichir: vi.fn().mockResolvedValue({ access_token: 'acces-2', refresh_token: 'rt-google-2', expires_in: 3600 }) }),
+    );
+    expect(rotation.statusCode).toBe(200);
+    expect(poseDans(rotation)).toContain('Max-Age=31536000');
+    expect(lireSession(dechiffrer(valeurPosee(rotation), CFG.cookieSecret)!)).toEqual({
+      rt: 'rt-google-2',
+      email: 'marc.exemple@gmail.com',
+    });
+  });
 });
 
 describe('config — le secret de la web app ne sort qu\'à une session valide', () => {

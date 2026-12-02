@@ -21,6 +21,13 @@ export interface Echange {
   rafraichir(cfg: Config, refreshToken: string): Promise<ReponseToken>;
 }
 
+const ERREURS_REVOCATION_OAUTH = new Set(['invalid_grant', 'invalid_client', 'unauthorized_client']);
+
+/** Vrai si l'échec OAuth prouve une révocation/expiration définitive côté Google (jamais une panne transitoire). */
+function estRevocationOAuth(erreur: string | undefined): boolean {
+  return !erreur || ERREURS_REVOCATION_OAUTH.has(erreur);
+}
+
 /** Motif d'échec : un code court sûr (jamais un secret), pour l'URL et le journal. */
 function motifSur(v: string | null | undefined): string {
   return (v ?? '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40) || 'inconnu';
@@ -99,9 +106,22 @@ export async function refresh(req: Requete, res: Reponse, cfg: Config, google: E
   }
   const jetons = await google.rafraichir(cfg, session.rt);
   if (!jetons.access_token) {
-    effacerCookieSession(res, req); // `invalid_grant` : révoqué ou expiré côté Google
-    repondreJson(res, 401, { erreur: jetons.error ?? 'Session révoquée — reconnexion nécessaire' });
+    if (estRevocationOAuth(jetons.error)) {
+      effacerCookieSession(res, req); // `invalid_grant` : révoqué ou expiré côté Google
+      repondreJson(res, 401, { erreur: jetons.error ?? 'Session révoquée — reconnexion nécessaire' });
+      return;
+    }
+    // Panne transitoire Google (5xx, réseau, rate limit) : préserver le cookie __session
+    repondreJson(res, 503, { erreur: jetons.error ?? 'Service Google momentanément indisponible' });
     return;
+  }
+  if (jetons.refresh_token && jetons.refresh_token !== session.rt) {
+    poserCookieSession(
+      res,
+      req,
+      chiffrer(encoderSession({ rt: jetons.refresh_token, email: session.email }), cfg.cookieSecret),
+      SESSION_S,
+    );
   }
   repondreJson(res, 200, { token: jetons.access_token, expireDansS: jetons.expires_in ?? 3600 });
 }
