@@ -82,6 +82,14 @@ export async function seConnecter(): Promise<void> {
   return new Promise(() => {});
 }
 
+type ResultatRafraichissement =
+  | { statut: 'ok'; token: string }
+  | { statut: 'expire' }
+  | { statut: 'temporaire' };
+
+let generationSession = 0;
+let rafraichissementEnCours: Promise<ResultatRafraichissement> | null = null;
+
 /**
  * Restauration SILENCIEUSE au chargement (C28-14) : si le cookie HttpOnly de session existe,
  * /api/refresh rend un access token frais — zéro clic, zéro popup. `false` = pas de session
@@ -90,22 +98,37 @@ export async function seConnecter(): Promise<void> {
 export async function tenterRestaurationSession(): Promise<boolean> {
   if (MODE_MOCK) return true; // aucun fetch en CI — l'app est déjà « connectée » (mock)
   if (lireJeton() !== null) return true; // jeton d'onglet encore là (F5 dans l'heure)
-  const jeton = await rafraichirJeton();
-  return jeton !== null;
+  const res = await rafraichirJetonDetail();
+  return res.statut === 'ok';
 }
 
-/** Demande un access token frais au backend. null = session absente/révoquée (401). */
-async function rafraichirJeton(): Promise<string | null> {
-  try {
-    const rep = await fetch('/api/refresh', { method: 'POST' });
-    if (!rep.ok) return null;
-    const corps = (await rep.json()) as { token?: string };
-    if (!corps.token) return null;
-    ecrireJeton(corps.token);
-    return corps.token;
-  } catch {
-    return null; // réseau coupé : traité comme « pas de session » (l'UI propose la connexion)
-  }
+/**
+ * Demande un access token frais au backend en dédupliquant les appels concurrents (single-flight)
+ * et en distinguant révocation OAuth (401/403) d'une panne transitoire (5xx/réseau).
+ */
+async function rafraichirJetonDetail(): Promise<ResultatRafraichissement> {
+  if (rafraichissementEnCours) return rafraichissementEnCours;
+  const gen = generationSession;
+  let tracked: Promise<ResultatRafraichissement> | null = null;
+  const requete = (async (): Promise<ResultatRafraichissement> => {
+    try {
+      const rep = await fetch('/api/refresh', { method: 'POST' });
+      if (rep.status === 401 || rep.status === 403) return { statut: 'expire' };
+      if (!rep.ok) return { statut: 'temporaire' };
+      const corps = (await rep.json()) as { token?: string };
+      if (!corps.token) return { statut: 'expire' };
+      if (gen !== generationSession) return { statut: 'expire' };
+      ecrireJeton(corps.token);
+      return { statut: 'ok', token: corps.token };
+    } catch {
+      return { statut: 'temporaire' }; // réseau coupé ou erreur transitoire : ne jamais détruire la session
+    }
+  })();
+  tracked = requete.finally(() => {
+    if (rafraichissementEnCours === tracked) rafraichissementEnCours = null;
+  });
+  rafraichissementEnCours = tracked;
+  return tracked;
 }
 
 export function estConnecte(): boolean {
@@ -114,6 +137,8 @@ export function estConnecte(): boolean {
 }
 
 export function seDeconnecter(): void {
+  generationSession += 1;
+  rafraichissementEnCours = null;
   ecrireJeton(null); // le jeton n'est nulle part ailleurs (ni mémoire longue, ni localStorage)
   // Détruit aussi le cookie HttpOnly côté serveur — sans quoi la session renaîtrait au reload.
   if (!MODE_MOCK) void fetch('/api/logout', { method: 'POST' }).catch(() => {});
@@ -206,8 +231,11 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
       // sûr, un 401 signifie que Google ne l'a PAS exécutée. Une seule tentative (anti-boucle).
       if (!rafraichiUneFois) {
         rafraichiUneFois = true;
-        const frais = await rafraichirJeton();
-        if (frais) { jeton = frais; continue; }
+        const res = await rafraichirJetonDetail();
+        if (res.statut === 'ok') { jeton = res.token; continue; }
+        if (res.statut === 'temporaire') {
+          throw new Error('Connexion Google momentanément indisponible — réessaie dans un instant');
+        }
       }
       ecrireJeton(null); // session vraiment morte (cookie absent/révoqué) — purge propre
       surSessionExpiree?.(); // l'UI rebascule sur l'écran de connexion

@@ -117,6 +117,33 @@ describe('api() : l\'enveloppe des appels Google', () => {
     expect(estConnecte()).toBe(false);
   });
 
+  it('401 concurrents ⇒ UN seul /api/refresh partagé (single-flight) ; erreur 503/réseau préserve la session', async () => {
+    const expiree = vi.fn();
+    abonnerSessionExpiree(expiree);
+    const nbParUrl: Record<string, number> = {};
+    routes = (url) => {
+      if (url === '/api/refresh') return { status: 200, corps: { token: 'jeton-unique' } };
+      nbParUrl[url] = (nbParUrl[url] ?? 0) + 1;
+      return nbParUrl[url] === 1 ? { status: 401, corps: '' } : { status: 200, corps: { ok: url } };
+    };
+    const [a, b, c] = await Promise.all([
+      api<{ ok: string }>('https://www.googleapis.com/r1'),
+      api<{ ok: string }>('https://www.googleapis.com/r2'),
+      api<{ ok: string }>('https://www.googleapis.com/r3'),
+    ]);
+    expect([a.ok, b.ok, c.ok]).toEqual([
+      'https://www.googleapis.com/r1',
+      'https://www.googleapis.com/r2',
+      'https://www.googleapis.com/r3',
+    ]);
+    expect(appels.filter((x) => x.url === '/api/refresh')).toHaveLength(1);
+
+    routes = (url) => (url === '/api/refresh' ? { status: 503, corps: {} } : { status: 401, corps: '' });
+    await expect(api('https://www.googleapis.com/z')).rejects.toThrow('momentanément indisponible');
+    expect(expiree).not.toHaveBeenCalled();
+    expect(estConnecte()).toBe(true);
+  });
+
   it('non connecté ⇒ refus avant tout réseau', async () => {
     seDeconnecter();
     appels = [];
