@@ -1277,6 +1277,58 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(within(regionAlertes).getByText(/moteur n’a pas répondu depuis plus d’une heure/i)).toBeDefined();
     });
 
+    it('Plafonds dépassés et pourcentages d’avancement : affiche % classement, % budget, jauges plafonds et alerte critique >= 100 %', () => {
+      mockEtat.progression = [
+        {
+          cle: 'conso-exec',
+          operation: 'Consolidation Drive',
+          traites: 3,
+          base: 4,
+          unite: 'lots',
+          statut: 'en cours',
+          horodate: '03/12 15:40',
+          detail: '',
+          derniereActivite: '03/12 15:40',
+          derniereErreur: '',
+          type: 'maintenance',
+          dernierePasse: '+1 lot',
+          finEstimee: '',
+        },
+      ];
+      mockEtat.donnees = donneesBase({
+        santeBrut: [
+          [`Dernier passage OK : ${datePasseRecent()}`],
+          ['Compte LLM : actif'],
+          ['Tri Gmail : ✅ normal'],
+        ],
+        telemetrieBrut: [
+          ['tick_temps_jour_min', '151.1', 'min/jour', 'Plafond Google 90 min/j'],
+          ['rangement_temps_jour_min', '0', 'min/jour', 'Plafond 60 min/j'],
+          ['tri_fond_fils_jour', '76', 'fils/jour', 'Plafond commun 300/j'],
+          ['llm_cout_mois', '5.00', '$', 'Frein campagnes à 30 $'],
+        ],
+      });
+
+      const { container } = render(createElement(Etat, { langue: 'fr' }));
+      expect(container.textContent).not.toContain('NaN');
+      expect(container.textContent).not.toContain('Infinity');
+
+      // Alerte critique >= 100 % sur temps Google
+      const regionAlertes = screen.getByRole('region', { name: 'Points d’attention' });
+      expect(within(regionAlertes).getByText(/Plafond quotidien Google dépassé/)).toBeDefined();
+      expect(within(regionAlertes).getByText(/168\s*%/)).toBeDefined();
+
+      // Bloc Plafonds & quotas : temps Google, Tri Gmail aujourd'hui, Budget IA
+      expect(screen.getByText('Plafonds & quotas')).toBeDefined();
+      expect(screen.getByText('Tri Gmail aujourd’hui')).toBeDefined();
+      expect(screen.getByText(/76 \/ 300.*25\s*%/)).toBeDefined();
+      expect(screen.getAllByText(/25\s*\$.*20\s*%/).length).toBeGreaterThanOrEqual(2);
+
+      // Avancement du classement en % + opération En cours maintenant avec %
+      expect(screen.getByText('Avancement du classement')).toBeDefined();
+      expect(screen.getByText(/3 \/ 4 · 75\s*%/)).toBeDefined();
+    });
+
     it('ADR-0081 (vague 3b) : affiche les actions récentes, annule en 1 clic les actions réversibles et gère une erreur', async () => {
       mockEtat.progression = [];
       mockEtat.donnees = donneesBase({

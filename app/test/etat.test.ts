@@ -788,6 +788,8 @@ import {
   interpreterCoutsResume,
   interpreterProgression,
   syntheseEtat,
+  calculerJaugePlafond,
+  calculerAvancementClassement,
   type EtatSante,
   type EtatCompteLlm,
   type EtatTriGmailSante,
@@ -1613,5 +1615,33 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
     expect(syn.quotasCouts.tickTempsJourMin).toBe(79.2);
     expect(syn.quotasCouts.tickPlafondJourMin).toBe(90);
     expect(syn.quotasCouts.rangementTempsJourMin).toBe(60);
+  });
+
+  it('calculerJaugePlafond et calculerAvancementClassement : pourcentages, bornes de barre, niveaux et bords nuls', () => {
+    expect(calculerJaugePlafond(null, 90)).toBeNull();
+    expect(calculerJaugePlafond(10, null)).toBeNull();
+    expect(calculerJaugePlafond(10, 0)).toBeNull();
+    expect(calculerJaugePlafond(-1, 90)).toBeNull();
+    expect(calculerJaugePlafond(Number.NaN, 90)).toBeNull();
+
+    expect(calculerJaugePlafond(45, 90)).toEqual({ valeur: 45, plafond: 90, pctReel: 50, pctBarre: 50, niveau: 'ok' });
+    expect(calculerJaugePlafond(72, 90)).toEqual({ valeur: 72, plafond: 90, pctReel: 80, pctBarre: 80, niveau: 'attn' });
+    expect(calculerJaugePlafond(90, 90)).toEqual({ valeur: 90, plafond: 90, pctReel: 100, pctBarre: 100, niveau: 'crit' });
+    expect(calculerJaugePlafond(151.1, 90)).toEqual({ valeur: 151.1, plafond: 90, pctReel: 168, pctBarre: 100, niveau: 'crit' });
+
+    const base = syntheseEtat({ index: [], santeBrut: [], journalBrut: [], reglagesBrut: [], telemetrieBrut: [], coutsBrut: [] }).fichiers;
+    expect(calculerAvancementClassement(base)).toBeNull();
+    expect(calculerAvancementClassement({
+      ...base,
+      classe: 900,
+      doublon: 50,
+      technique: 30,
+      media: 10,
+      manuel: 4,
+      aTrier: 2,
+      aVerifier: 3,
+      quarantaineOuErreur: 1,
+      confianceBasse: 0,
+    })).toEqual({ traites: 994, restants: 6, total: 1000, pourcentage: 99.4 });
   });
 });
