@@ -27,6 +27,8 @@ import {
   lireErreursVues,
   enregistrerErreursVues,
   interpreterActions,
+  calculerJaugePlafond,
+  calculerAvancementClassement,
   LigneAction,
 } from '../etat';
 import { annulerActionMoteur } from '../google';
@@ -172,8 +174,15 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
     return f === 'encours' || f === 'recensement';
   });
 
+  const tickPlafondMin = syn.quotasCouts.tickPlafondJourMin ?? 90;
+  const jaugeTempsGoogle = calculerJaugePlafond(syn.quotasCouts.tickTempsJourMin, tickPlafondMin);
+  const quotaJourDepasse = jaugeTempsGoogle !== null && jaugeTempsGoogle.niveau === 'crit';
   const quotaJourProche = syn.quotasCouts.tickTempsJourMin !== null && syn.quotasCouts.tickTempsJourMin >= 75;
   const moteurBloque = etat === 'mort';
+  const jaugeGmailJour = syn.gmail.telemetriePresente && syn.gmail.jauges.fond
+    ? calculerJaugePlafond(syn.gmail.jauges.fond.lus, syn.gmail.jauges.fond.plafond)
+    : null;
+  const avancement = calculerAvancementClassement(syn.fichiers);
 
   const aAlertesActives =
     syn.moteur.compteLlm.statut === 'panne'
@@ -203,8 +212,9 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
   const detailTriGmail = nettoyerDetailSante(syn.moteur.triGmailSante.detail);
 
   const coutAffiche = syn.quotasCouts.coutMoisDollars;
-  const coutMesure = coutAffiche !== null && Number.isFinite(coutAffiche);
-  const pctBudget = coutMesure ? Math.max(0, Math.min(100, (coutAffiche / BUDGET_CROISIERE) * 100)) : null;
+  const jaugeBudget = calculerJaugePlafond(coutAffiche, BUDGET_CROISIERE);
+  const coutMesure = jaugeBudget !== null;
+  const pctBudget = jaugeBudget?.pctBarre ?? null;
 
   const archivesJour = syn.gmail.archivage.archivesJour;
   const archivesMesurees = archivesJour !== null && Number.isFinite(archivesJour);
@@ -298,14 +308,14 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
                 </span>
               </div>
             )}
-            {quotaJourProche && (
+            {quotaJourProche && jaugeTempsGoogle && (
               <div className="etat-ligne">
                 <span>{t('rythmeJourLibelle', langue)}</span>
                 <span className="etat-valeur">
-                  <span className="pastille attn">
-                    {`${syn.quotasCouts.tickTempsJourMin!.toLocaleString(locale)} / ${(syn.quotasCouts.tickPlafondJourMin ?? 90).toLocaleString(locale)} min`}
+                  <span className={`pastille ${quotaJourDepasse ? 'crit' : 'attn'}`}>
+                    {`${syn.quotasCouts.tickTempsJourMin!.toLocaleString(locale)} / ${tickPlafondMin.toLocaleString(locale)} min · ${jaugeTempsGoogle.pctReel.toLocaleString(locale)} %`}
                   </span>
-                  <span className="variante">{t('quotaJourProcheAlerte', langue)}</span>
+                  <span className="variante">{t(quotaJourDepasse ? 'quotaJourDepasseAlerte' : 'quotaJourProcheAlerte', langue)}</span>
                 </span>
               </div>
             )}
@@ -359,8 +369,12 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
         <div className="tuile">
           <b>{syn.fichiers.classe.toLocaleString(locale)}</b>
           <small>{t('documentsClasses', langue)}</small>
-          {syn.fichiers.traitesAujourdhui > 0 && (
-            <span className="d ok">+{syn.fichiers.traitesAujourdhui} {t('aujourdhuiCourt', langue)}</span>
+          {(syn.fichiers.traitesAujourdhui > 0 || avancement !== null) && (
+            <span className="d ok">
+              {syn.fichiers.traitesAujourdhui > 0 ? `+${syn.fichiers.traitesAujourdhui} ${t('aujourdhuiCourt', langue)}` : ''}
+              {syn.fichiers.traitesAujourdhui > 0 && avancement !== null ? ' · ' : ''}
+              {avancement !== null ? `${avancement.pourcentage.toLocaleString(locale)} %` : ''}
+            </span>
           )}
         </div>
         <div className="tuile">
@@ -371,11 +385,11 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
           )}
         </div>
         <div className="tuile">
-          <b>{coutMesure ? formaterMontant(coutAffiche, locale) : '—'}</b>
-          <small>{t('coutMoisCourt', langue)} · {formaterMontant(BUDGET_CROISIERE, locale, 0)}</small>
-          {pctBudget !== null && (
+          <b>{coutMesure && coutAffiche !== null ? formaterMontant(coutAffiche, locale) : '—'}</b>
+          <small>{t('coutMoisCourt', langue)} · {formaterMontant(BUDGET_CROISIERE, locale, 0)}{jaugeBudget !== null ? ` · ${jaugeBudget.pctReel} %` : ''}</small>
+          {pctBudget !== null && jaugeBudget !== null && (
             <div className="jauge" role="img" aria-label={`${formaterMontant(coutAffiche!, locale)} / ${formaterMontant(BUDGET_CROISIERE, locale, 0)}`}>
-              <i className={coutAffiche! >= BUDGET_CROISIERE ? 'pleine' : undefined} style={{ width: `${pctBudget}%` }} />
+              <i className={jaugeBudget.niveau === 'crit' ? 'crit' : jaugeBudget.niveau === 'attn' ? 'pleine' : undefined} style={{ width: `${pctBudget}%` }} />
             </div>
           )}
         </div>
@@ -436,25 +450,6 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
               <b>{syn.quotasCouts.freinDollars !== null && Number.isFinite(syn.quotasCouts.freinDollars) ? formaterMontant(syn.quotasCouts.freinDollars, locale, 0) : '—'}</b>
             </span>
           </div>
-          <div className="etat-ligne">
-            <span>{t('rythmeJourLibelle', langue)}</span>
-            <span className="etat-valeur">
-              {syn.quotasCouts.tickTempsJourMin !== null ? (
-                <>
-                  <span className={`pastille ${quotaJourProche ? 'attn' : 'ok'}`}>
-                    {`${syn.quotasCouts.tickTempsJourMin.toLocaleString(locale)} / ${(syn.quotasCouts.tickPlafondJourMin ?? 90).toLocaleString(locale)} min`}
-                  </span>
-                  {syn.quotasCouts.rangementTempsJourMin !== null && syn.quotasCouts.rangementTempsJourMin > 0 && (
-                    <span className="variante">
-                      {t('rangementJourCourt', langue).replace('{n}', syn.quotasCouts.rangementTempsJourMin.toLocaleString(locale))}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <b>—</b>
-              )}
-            </span>
-          </div>
           {syn.quotasCouts.totalCouts && (
             <div className="etat-ligne">
               <span>{t('totalCoutsLibelle', langue)}</span>
@@ -466,16 +461,114 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
           )}
         </div>
 
+        <div className="etat-sousbloc">
+          <h3>{t('plafondsTitre', langue)}</h3>
+          <div className="etat-lignes">
+            <div className="plafond-ligne">
+              <div className="plafond-entete">
+                <span>{t('rythmeJourLibelle', langue)}</span>
+                <span className="etat-valeur">
+                  {jaugeTempsGoogle ? (
+                    <>
+                      <span className={`pastille ${jaugeTempsGoogle.niveau === 'crit' ? 'crit' : quotaJourProche ? 'attn' : 'ok'}`}>
+                        {`${syn.quotasCouts.tickTempsJourMin!.toLocaleString(locale)} / ${tickPlafondMin.toLocaleString(locale)} min · ${jaugeTempsGoogle.pctReel.toLocaleString(locale)} %`}
+                      </span>
+                      <span className="variante">{t('pauseFondSeuil', langue)}</span>
+                      {syn.quotasCouts.rangementTempsJourMin !== null && syn.quotasCouts.rangementTempsJourMin > 0 && (
+                        <span className="variante">
+                          {t('rangementJourCourt', langue).replace('{n}', syn.quotasCouts.rangementTempsJourMin.toLocaleString(locale))}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <b>—</b>
+                  )}
+                </span>
+              </div>
+              {jaugeTempsGoogle && (
+                <div className="jauge" aria-hidden="true">
+                  <i
+                    className={jaugeTempsGoogle.niveau === 'crit' ? 'crit' : jaugeTempsGoogle.niveau === 'attn' ? 'pleine' : 'ok'}
+                    style={{ width: `${jaugeTempsGoogle.pctBarre}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
+            {jaugeGmailJour && syn.gmail.jauges.fond && (
+              <div className="plafond-ligne">
+                <div className="plafond-entete">
+                  <span>{t('triGmailJourLibelle', langue)}</span>
+                  <span className="etat-valeur">
+                    <span className={`pastille ${jaugeGmailJour.niveau === 'crit' ? 'crit' : jaugeGmailJour.niveau === 'attn' ? 'attn' : 'ok'}`}>
+                      {`${syn.gmail.jauges.fond.lus.toLocaleString(locale)} / ${jaugeGmailJour.plafond.toLocaleString(locale)} · ${jaugeGmailJour.pctReel.toLocaleString(locale)} %`}
+                    </span>
+                  </span>
+                </div>
+                <div className="jauge" aria-hidden="true">
+                  <i
+                    className={jaugeGmailJour.niveau === 'crit' ? 'crit' : jaugeGmailJour.niveau === 'attn' ? 'pleine' : 'ok'}
+                    style={{ width: `${jaugeGmailJour.pctBarre}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {jaugeBudget && coutAffiche !== null && (
+              <div className="plafond-ligne">
+                <div className="plafond-entete">
+                  <span>{t('coutMoisLibelle', langue)}</span>
+                  <span className="etat-valeur">
+                    <span className={`pastille ${jaugeBudget.niveau === 'crit' ? 'crit' : jaugeBudget.niveau === 'attn' ? 'attn' : 'ok'}`}>
+                      {`${formaterMontant(coutAffiche, locale)} / ${formaterMontant(BUDGET_CROISIERE, locale, 0)} · ${jaugeBudget.pctReel.toLocaleString(locale)} %`}
+                    </span>
+                    {syn.quotasCouts.freinDollars !== null && Number.isFinite(syn.quotasCouts.freinDollars) && (
+                      <span className="variante">
+                        {t('freinSeuilCourt', langue).replace('{n}', formaterMontant(syn.quotasCouts.freinDollars, locale, 0))}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <div className="jauge" aria-hidden="true">
+                  <i
+                    className={jaugeBudget.niveau === 'crit' ? 'crit' : jaugeBudget.niveau === 'attn' ? 'pleine' : 'ok'}
+                    style={{ width: `${jaugeBudget.pctBarre}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
         {passesEnCours.length > 0 && (
           <div className="etat-sousbloc">
             <h3>{t('enCoursMaintenantTitre', langue)}</h3>
             <div className="etat-lignes">
-              {passesEnCours.map((op) => (
-                <div key={op.cle} className="etat-ligne">
-                  <span>{op.operation}</span>
-                  <span className="etat-valeur"><b>{op.dernierePasse}</b></span>
-                </div>
-              ))}
+              {passesEnCours.map((op) => {
+                const jaugeOp = op.base !== undefined && op.base !== null && op.base > 0 && op.traites !== undefined
+                  ? calculerJaugePlafond(op.traites, op.base)
+                  : null;
+                return (
+                  <div key={op.cle} className="plafond-ligne">
+                    <div className="plafond-entete">
+                      <span>{op.operation}</span>
+                      <span className="etat-valeur">
+                        {jaugeOp && op.traites !== undefined && (
+                          <span className="pastille cat">
+                            {`${op.traites.toLocaleString(locale)} / ${op.base!.toLocaleString(locale)} · ${jaugeOp.pctReel.toLocaleString(locale)} %`}
+                          </span>
+                        )}
+                        {op.dernierePasse && <b>{op.dernierePasse}</b>}
+                      </span>
+                    </div>
+                    {jaugeOp && (
+                      <div className="jauge" aria-hidden="true">
+                        <i style={{ width: `${jaugeOp.pctBarre}%` }} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -483,6 +576,25 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
 
       <section className="carte etat-classements">
         <h2>{t('statutsIndexTitre', langue)}</h2>
+        {avancement !== null && (
+          <div className="avancement-bloc">
+            <div className="avancement-entete">
+              <span><b>{t('avancementClassement', langue)}</b></span>
+              <span className="etat-valeur">
+                <span className={`pastille ${avancement.restants === 0 ? 'ok' : 'cat'}`}>
+                  {`${avancement.pourcentage.toLocaleString(locale)} %`}
+                </span>
+                <span className="variante">
+                  {`${avancement.traites.toLocaleString(locale)} / ${avancement.total.toLocaleString(locale)}`}
+                  {avancement.restants > 0 ? ` · ${t('avancementRestants', langue).replace('{n}', avancement.restants.toLocaleString(locale))}` : ''}
+                </span>
+              </span>
+            </div>
+            <div className="jauge" aria-hidden="true">
+              <i className="ok" style={{ width: `${avancement.pourcentage}%` }} />
+            </div>
+          </div>
+        )}
         <div className="statuts-grille">
           <div className="statut-cellule ton-ok"><b>{syn.fichiers.classe.toLocaleString(locale)}</b><span>{t('statutClasse', langue)}</span></div>
           <div className="statut-cellule"><b>{syn.fichiers.aTrier.toLocaleString(locale)}</b><span>{t('statutATrier', langue)}</span></div>

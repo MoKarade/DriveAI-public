@@ -1068,6 +1068,8 @@ export interface SyntheseEtat {
       operation: string;
       dernierePasse: string;
       statut: string;
+      traites?: number;
+      base?: number | null;
     }>;
     campagnesActives: number | null;
   };
@@ -1208,6 +1210,8 @@ export function syntheseEtat(
       operation: op.operation,
       dernierePasse: op.dernierePasse,
       statut: op.statut,
+      traites: op.traites,
+      base: op.base,
     }));
   const campagnesActives = options.progression !== undefined
     ? options.progression.filter(estUtileProgression).length
@@ -1322,6 +1326,41 @@ export function syntheseEtat(
       nbReorgRefus: reorgRefus,
     },
   };
+}
+
+export interface JaugePlafond {
+  valeur: number;
+  plafond: number;
+  pctReel: number;
+  pctBarre: number;
+  niveau: 'ok' | 'attn' | 'crit';
+}
+
+/** Calcule les métriques d'affichage d'un plafond (pourcentage réel, barre bornée à 100 %, niveau). PURE. */
+export function calculerJaugePlafond(valeur: number | null, plafond: number | null): JaugePlafond | null {
+  if (valeur === null || plafond === null || !Number.isFinite(valeur) || !Number.isFinite(plafond)) return null;
+  if (plafond <= 0 || valeur < 0) return null;
+  const pctReel = Math.round((valeur / plafond) * 100);
+  const pctBarre = Math.min(100, Math.max(0, pctReel));
+  const niveau: JaugePlafond['niveau'] = valeur >= plafond ? 'crit' : pctReel >= 80 ? 'attn' : 'ok';
+  return { valeur, plafond, pctReel, pctBarre, niveau };
+}
+
+export interface AvancementClassement {
+  traites: number;
+  restants: number;
+  total: number;
+  pourcentage: number;
+}
+
+/** Calcule l'avancement global du classement Drive à partir des statuts de l'Index. PURE. */
+export function calculerAvancementClassement(fichiers: SyntheseEtat['fichiers']): AvancementClassement | null {
+  const traites = fichiers.classe + fichiers.doublon + fichiers.technique + fichiers.media + fichiers.manuel;
+  const restants = fichiers.aTrier + fichiers.aVerifier + fichiers.quarantaineOuErreur + fichiers.confianceBasse;
+  const total = traites + restants;
+  if (total <= 0) return null;
+  const pourcentage = Math.min(100, Math.max(0, Math.round((traites / total) * 1000) / 10));
+  return { traites, restants, total, pourcentage };
 }
 
 /**
