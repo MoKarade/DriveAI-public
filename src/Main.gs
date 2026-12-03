@@ -523,7 +523,16 @@ function tickDriveAI() {
     // quelle — exactement la sémantique d'avant (elle remonte au finally du tick).
     etapeSuivie_('intake-gmail', [gPanneGmail], function () { traiterGmail_(estBudgetDepasse); });       // source 1 : PJ Gmail
     if (estPanneGmail_()) suiviSkip_('intake-gmail', 'quota Gmail épuisé');
-    etapeSuivie_('intake-depots', [gBudgetTick], function () { traiterDepots_(estBudgetDepasse); }); // source 2 : 00·À trier (draine la file)
+    etapeSuivie_('intake-depots', [gBudgetTick], function () {
+      // Sous coupe-circuit quotidien (>= 78 min/j), on saute `veillerDrive_` et on borne
+      // `traiterDepots_` à 15 s pour éviter de crever le mur des ~90 min/j Google.
+      var quotaAtteint = !!gQuotaJour();
+      var debutDepots = Date.now();
+      var estBudgetDepots = quotaAtteint
+        ? function () { return estBudgetDepasse() || (Date.now() - debutDepots >= 15000); }
+        : estBudgetDepasse;
+      traiterDepots_(estBudgetDepots, quotaAtteint ? { sauterVeille: true } : undefined);
+    }); // source 2 : 00·À trier (draine la file)
 
     // Source 3 : fichiers PARTAGÉS récents (ADR-0005). COPIE dans l'arbo (comme Gmail), pipeline commun.
     // ENVELOPPÉE : un échec réseau (liste/quota Drive) ne doit jamais bloquer l'analyse des mails ci-dessous

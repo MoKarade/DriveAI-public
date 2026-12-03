@@ -103,7 +103,17 @@ test('stabilite-quotas : rangement borné à 90s/tick ne bloque plus intake-depo
     horloge += 95000;
     rangementEstDepassePendantRun = estDepasse();
   };
-  c.traiterDepots_ = () => { appels.depots++; };
+  let depotsOpts = null;
+  let depotsBudget16s = null;
+  c.traiterDepots_ = (estDepasse, opts) => {
+    appels.depots++;
+    depotsOpts = opts || null;
+    if (opts && opts.sauterVeille) {
+      assert.strictEqual(estDepasse(), false);
+      horloge += 16000;
+      depotsBudget16s = estDepasse();
+    }
+  };
   c.collecterPartages_ = () => { appels.partages++; };
   c.trierFilsGmail_ = () => { appels.tri++; };
   c.etapeReorg_ = () => { appels.reorg++; };
@@ -113,6 +123,7 @@ test('stabilite-quotas : rangement borné à 90s/tick ne bloque plus intake-depo
   assert.strictEqual(appels.rangement, 1);
   assert.strictEqual(rangementEstDepassePendantRun, true, 'rangement doit couper à 90s/tick');
   assert.strictEqual(appels.depots, 1, 'intake-depots doit passer dans le même tick');
+  assert.strictEqual(depotsOpts, null, 'hors quota jour, VeilleDrive reste active');
   assert.strictEqual(appels.partages, 1, 'intake-partages doit passer dans le même tick');
   assert.strictEqual(appels.tri, 1, 'tri-gmail doit passer');
   assert.strictEqual(appels.reorg, 1, 'reorg doit passer');
@@ -123,10 +134,12 @@ test('stabilite-quotas : rangement borné à 90s/tick ne bloque plus intake-depo
   assert.strictEqual(c.lireBudgetMsJour_({ getProperty: (k) => mem[k] }, 'DriveAI_RANGEMENT_JOUR_MS', aujourdhui), 95000);
   assert.ok(c.lireBudgetMsJour_({ getProperty: (k) => mem[k] }, 'DriveAI_TICK_JOUR_MS', aujourdhui) >= 95000);
 
-  // Run 2 : si DriveAI_TICK_JOUR_MS >= 78 min/j, rangement/reorg/sync sont sautés, tri-gmail et sante restent actifs.
+  // Run 2 : si DriveAI_TICK_JOUR_MS >= 78 min/j, rangement/reorg/sync sont sautés, intake-depots saute VeilleDrive et coupe à 15s, tri-gmail et sante restent actifs.
   mem.DriveAI_TICK_JOUR_MS = aujourdhui + '|' + (78 * 60000);
   c.tickDriveAI();
   assert.strictEqual(appels.rangement, 1, 'rangement sauté sous quota jour Google');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(depotsOpts)), { sauterVeille: true }, 'VeilleDrive sautée sous quota jour Google');
+  assert.strictEqual(depotsBudget16s, true, 'intake-depots borné à 15 s sous quota jour Google');
   assert.strictEqual(appels.reorg, 1, 'reorg sauté sous quota jour Google');
   assert.strictEqual(appels.sync, 1, 'reconciliation-index sauté sous quota jour Google');
   assert.strictEqual(appels.tri, 2, 'tri-gmail reste actif jusqu à minuit');

@@ -1029,3 +1029,15 @@ test('VeilleDrive : exclut totalement 00 · Packs (Changes API dossier/fichier, 
   assert.strictEqual(ajouts.some((a) => a.cle.startsWith('epingle|')), false, 'pas d epingle sur 00 · Packs');
   void indexRows;
 });
+
+test('VeilleDrive : estSousZoneSystemeVeille_ exclut les sauvegardes PC, univers, archives et raccourcis sans bloquer les domaines', () => {
+  const c = load(['Config.gs', 'Reset.gs', 'VeilleDrive.gs']);
+  for (const dossier of [
+    'restic-pc', 'univers', 'My Computer', 'Ordinateurs', 'Computers',
+    'Sauvegardes', '_Archive', 'Takeout', '00 · Raccourcis & pièces liées',
+    'Colab Notebooks', 'Google AI Studio', '.git', 'node_modules',
+  ]) {
+    assert.strictEqual(c.estSousZoneSystemeVeille_(['Mon Drive', dossier, 'sous']), true, dossier + ' doit être exclu');
+  }
+  assert.strictEqual(c.estSousZoneSystemeVeille_(['Mon Drive', 'Marc', '02 · Finances', 'Banque']), false);
+});

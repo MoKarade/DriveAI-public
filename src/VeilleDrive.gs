@@ -67,20 +67,32 @@ function normaliserZoneVeille_(v) {
   return t.replace(/[’ʼ´']/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Vrai si un ancêtre appartient à un dossier système technique/tampon exclu du suivi récursif. PURE. */
+/** Vrai si un ancêtre appartient à un dossier système technique/tampon/sauvegarde PC exclu du suivi récursif. PURE. */
 function estSousZoneSystemeVeille_(nomsAncetres) {
   var zones = {
     '_technique': true,
     '_doublons': true,
     '_medias': true,
+    '_archive': true,
     '00 · a trier': true,
     '00 · a verifier': true,
-    '00 · packs': true
+    '00 · packs': true,
+    'restic-pc': true,
+    'univers': true,
+    'sauvegardes': true,
+    'takeout': true,
+    'my computer': true,
+    'ordinateurs': true,
+    'computers': true,
+    'colab notebooks': true,
+    'google ai studio': true,
+    '.git': true,
+    'node_modules': true
   };
   var liste = nomsAncetres || [];
   for (var i = 0; i < liste.length; i++) {
     var k = normaliserZoneVeille_(liste[i]);
-    if (zones[k]) return true;
+    if (zones[k] || k.indexOf('00 · raccourcis') === 0) return true;
   }
   return false;
 }
