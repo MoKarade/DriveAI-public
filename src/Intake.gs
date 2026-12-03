@@ -22,9 +22,10 @@
 /**
  * Traite un lot de fichiers de `00 · À trier`.
  * @param {function():boolean} estBudgetDepasse  garde-temps partagé du run
+ * @param {Object=} options  `{ sauterVeille?: boolean }` sous coupe-circuit quotidien
  */
-function traiterDepots_(estBudgetDepasse) {
-  if (typeof veillerDrive_ === 'function') {
+function traiterDepots_(estBudgetDepasse, options) {
+  if (typeof veillerDrive_ === 'function' && !(options && options.sauterVeille)) {
     try { veillerDrive_(estBudgetDepasse); }
     catch (e) { journalErreur_('VeilleDrive', String(e)); }
   }
