@@ -554,7 +554,8 @@ var CONFIG = {
     '.java', '.class', '.jar', '.py', '.c', '.cpp', '.h', '.hpp', '.cs', '.go', '.rs', '.rb', '.php',
     '.sh', '.sql', '.m', '.ino', '.v', '.vhd',                         // code
     '.step', '.stp', '.stl', '.igs', '.iges', '.dwg', '.dxf', '.obj', '.fbx', '.blend', '.sldprt', '.ipt', // CAO
-    '.pack', '.rev', '.idx', '.sample', '.lock', '.bin', '.o', '.so', '.dll', '.pyc' // binaires & dépôts Git
+    '.pack', '.rev', '.idx', '.sample', '.lock', '.bin', '.o', '.so', '.dll', '.pyc', // binaires & dépôts Git
+    '.npz', '.npy', '.h5', '.hdf5', '.fits', '.parquet', '.pkl', '.pickle', '.pt', '.pth', '.onnx', '.wasm', '.sqlite', '.db' // binaires scientifiques, ML & bases
   ],
 
   // --- Chantier #11 : MÉDIAS BRUTS (ADR-0009 §2, `_Médias` hors domaines) ---
