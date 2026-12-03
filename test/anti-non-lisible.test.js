@@ -31,20 +31,10 @@ test('estTechnique_ : détecte binaires Git, hex longs sans extension, fichiers 
     'FETCH_HEAD',
     '.gitignore',
     '.env',
-    'GaiaSource_B303_001_001.npz',
-    'tableau.npy',
-    'catalogue.fits',
-    'modele.onnx',
-    'poids.pt',
-    'donnees.parquet',
-    'cache.sqlite',
-    'base.db',
-    'module.wasm',
-    'archive.h5',
   ]) {
     assert.strictEqual(c.estTechnique_(f), true, f + ' doit être routé en technique');
   }
-  for (const doc of ['facture.pdf', 'recu.jpg', 'contrat.docx', 'notes', 'attestation.png', 'releve.csv']) {
+  for (const doc of ['facture.pdf', 'recu.jpg', 'contrat.docx', 'notes', 'attestation.png', 'releve.csv', 'catalogue.fits', 'donnees.npz', 'donnees.parquet']) {
     assert.strictEqual(c.estTechnique_(doc), false, doc + ' ne doit PAS être classé technique');
   }
 });
