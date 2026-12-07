@@ -179,11 +179,11 @@ test('enregistrerSignal_ (upsert par FileId) et enregistrerSignalDepuisPipeline_
   assert.strictEqual(c.lireSignaux_()[0].montant, 620);
 });
 
-test('budgetSignauxDepasse_ : frein strict 25 $/mois fail-closed et compteur DriveAI_SIGNAUX_JOUR (15/j)', () => {
+test('budgetSignauxDepasse_ : frein strict sur CONFIG.LLM_BUDGET_CIBLE fail-closed et compteur DriveAI_SIGNAUX_JOUR (15/j)', () => {
   const { c, props } = ctxSignaux();
-  c.syntheseCoutMois_ = () => ({ appels: 10, dollars: 24.5 });
+  c.syntheseCoutMois_ = () => ({ appels: 10, dollars: c.CONFIG.LLM_BUDGET_CIBLE - 0.5 });
   assert.strictEqual(c.budgetSignauxDepasse_(0.1), false);
-  assert.strictEqual(c.budgetSignauxDepasse_(0.5), true, 'coupé exactement à 25,00 $');
+  assert.strictEqual(c.budgetSignauxDepasse_(0.5), true, 'coupé exactement au plafond CONFIG.LLM_BUDGET_CIBLE');
   c.syntheseCoutMois_ = () => { throw new Error('Properties HS'); };
   assert.strictEqual(c.budgetSignauxDepasse_(0), true, 'fail-closed si coûts illisibles');
 

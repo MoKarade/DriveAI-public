@@ -27,9 +27,9 @@ function traiterDocument_(src) {
   try {
     if (indexContient_(src.cle)) return; // déjà traité → idempotence
 
-  // Panne de COMPTE API en cours (détectée plus tôt dans CE run) : on ne touche pas au document
-  // (pas d'OCR, pas de LLM, pas de mutation) — tout reprendra au tick où le compte répond.
-  if (estPannePlateforme_()) return;
+  // Panne de COMPTE API ou plafond mensuel dur atteint : on ne touche pas au document
+  // (pas d'OCR, pas de LLM, pas de mutation) — tout reprendra au rétablissement ou au 1er du mois.
+  if (estPannePlateforme_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_())) return;
 
     var ext = extension_(src.nom);
 
@@ -217,7 +217,7 @@ function gererEchec_(src, message) {
   // reste non indexé et sera re-tenté tel quel quand le compte sera rétabli. (Sans ce garde, une
   // panne de crédit a mis ~89 docs en quarantaine à tort — check-up 2026-07-03.) Silencieux : la
   // panne elle-même est déjà journalisée une fois par run (Llm.signalerPannePlateforme_).
-  if (estPannePlateforme_()) return;
+  if (estPannePlateforme_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_())) return;
   var n = incrementerEchec_(src.cle);
   if (n >= CONFIG.QUARANTAINE_MAX) {
     indexAjouter_(src.cle, { statut: 'quarantaine', domaine: '', chemin: '', nom: src.nom });

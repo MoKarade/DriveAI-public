@@ -131,8 +131,10 @@ var CONFIG = {
   // atteint à 40,90 $ le 29/10. 20 laisse de la place à la lecture des papiers (plafond propre
   // `VISION_PLAFOND_DOLLARS`) sans rouvrir le plafond de rattrapage : le régime de croisière reste < 10 $.
   // 20 → 25 $/mois cible, frein automatique mode économique à 30 $/mois (décision Marc 23/11/2026, ADR-0081).
-  LLM_BUDGET_CIBLE: 25,                   // cible mensuelle de référence affichée dans Santé et Résumé (ADR-0081)
-  LLM_BUDGET_CAMPAGNES: 30,               // frein automatique mode économique (coupe campagnes et escalades, ADR-0081)
+  // Décision Marc 07/12/2026 (« max 10$ par mois pour l'IA ») : cible, frein campagnes et plafond dur unifiés à 10 $/mois.
+  LLM_BUDGET_CIBLE: 10,                   // cible mensuelle de référence affichée dans Santé et Résumé
+  LLM_BUDGET_CAMPAGNES: 10,               // frein automatique mode économique (coupe campagnes et escalades)
+  LLM_BUDGET_MAX: 10,                     // plafond dur mensuel : coupe TOUT appel LLM (y compris flux vivant) sans quarantaine
   // C28-75 (décision Marc 2026-09-07) : plus AUCUN mail du moteur. Le résumé hebdo était le seul
   // envoi restant (les alertes de panne sont muettes depuis le 2026-07-06, `notifierEchec_`). À
   // `false`, `resumeHebdo` n'envoie rien ET `assurerTriggerResume_` SUPPRIME le déclencheur

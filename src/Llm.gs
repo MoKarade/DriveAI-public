@@ -177,7 +177,7 @@ function passe1SuffisammentSure_(p1) {
  * @return {Object|null}
  */
 function appelAnthropicV2_(modele, meta, systeme, propositionPasse1) {
-  if (estPannePlateforme_()) return null; // panne de compte → échec rapide, sans réseau
+  if (estPannePlateforme_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_())) return null; // panne ou plafond dur → échec rapide, sans réseau
 
   // Apprentissage (ADR-0003, câblé en v2 — Vague 3c) : préfixe les corrections passées de Marc les
   // plus proches (même émetteur, champs STABLES seulement — jamais le type) en exemples few-shot.
@@ -484,7 +484,7 @@ function meilleureClassification_(resultats) {
  * @return {Object|null}
  */
 function appelAnthropic_(modele, meta, systeme) {
-  if (estPannePlateforme_()) return null; // panne de compte détectée ce run → échec rapide, sans réseau
+  if (estPannePlateforme_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_())) return null; // panne ou plafond dur → échec rapide, sans réseau
 
   // Apprentissage (ADR-0003) : préfixe les corrections passées les plus proches (même émetteur) en
   // exemples few-shot — borné (top-N), vide si aucune. Dégrade proprement si l'onglet est illisible.
@@ -558,7 +558,7 @@ function appelAnthropic_(modele, meta, systeme) {
  * @return {string|null}
  */
 function appelAnthropicTexte_(modele, systeme, contenu, maxTokens) {
-  if (estPannePlateforme_()) return null; // panne de compte → échec rapide, sans réseau
+  if (estPannePlateforme_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_())) return null; // panne ou plafond dur → échec rapide, sans réseau
 
   var options = {
     method: 'post',
@@ -635,6 +635,7 @@ function noterEchecReseau_(modele) {
  * @return {HTTPResponse|null}
  */
 function fetchAvecRetry_(url, options, modele) {
+  if (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()) return null;
   // Fournisseur choisi par le NOM du modèle (ADR-0073) : Gemini est traduit à la frontière réseau,
   // tout le reste du moteur continue de parler « format Anthropic ».
   if (estModeleGemini_(modele)) return fetchGemini_(options, modele, fetchBrut_);
@@ -647,6 +648,7 @@ function fetchAvecRetry_(url, options, modele) {
  * `fetchAvecRetry_`.
  */
 function fetchLlmDirect_(url, options, modele) {
+  if (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()) return null;
   if (estModeleGemini_(modele)) {
     return fetchGemini_(options, modele, function (u, o) { return UrlFetchApp.fetch(u, o); });
   }

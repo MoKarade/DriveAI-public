@@ -564,6 +564,89 @@ test('cumul ⊇ mois : la clé du mois courant est bien dans le périmètre du c
   assert.strictEqual(c.syntheseCoutMois_().dollars, 6);
 });
 
+// ---------------------------------------------------------------------------
+// budgetMaxAtteint_ (plafond dur mensuel 10 $/mois : coupe TOUT appel LLM)
+// ---------------------------------------------------------------------------
+
+test('budgetMaxAtteint_ : sous 10 $ → false ; au seuil 10 $ → true + journalisé UNE fois dans DriveAI_FREIN_BUDGET_MAX', () => {
+  const store = {};
+  const c = load(['Config.gs', 'Cout.gs'], {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in store ? store[k] : null),
+        setProperty: (k, v) => { store[k] = String(v); },
+      }),
+    },
+  });
+  c.reinitialiserUsage_();
+  c.reinitialiserFreinBudget_();
+  const cle = c.cleCoutMois_();
+
+  store[cle] = JSON.stringify({ hin: 9.99 * 1e6, hout: 0, sin: 0, sout: 0, appels: 10 });
+  assert.strictEqual(c.budgetMaxAtteint_(), false);
+  assert.strictEqual(c.__logs.length, 0);
+
+  c.reinitialiserFreinBudget_();
+  store[cle] = JSON.stringify({ hin: 10.0 * 1e6, hout: 0, sin: 0, sout: 0, appels: 11 });
+  assert.strictEqual(c.budgetMaxAtteint_(), true);
+  assert.strictEqual(store.DriveAI_FREIN_BUDGET_MAX, cle + '|' + c.CONFIG.LLM_BUDGET_MAX);
+  assert.strictEqual(c.__logs.filter(([niv, src]) => niv === 'INFO' && src === 'Cout').length, 1);
+
+  c.reinitialiserFreinBudget_();
+  assert.strictEqual(c.budgetMaxAtteint_(), true);
+  assert.strictEqual(c.__logs.filter(([niv, src]) => niv === 'INFO' && src === 'Cout').length, 1);
+});
+
+test('budgetMaxAtteint_ : franchissement EN COURS DE RUN via _usageRun détecté avant flushUsage_', () => {
+  const store = {};
+  const c = load(['Config.gs', 'Cout.gs'], {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in store ? store[k] : null),
+        setProperty: (k, v) => { store[k] = String(v); },
+      }),
+    },
+  });
+  c.reinitialiserUsage_();
+  c.reinitialiserFreinBudget_();
+  store[c.cleCoutMois_()] = JSON.stringify({ hin: 9.5 * 1e6, hout: 0, sin: 0, sout: 0, appels: 9 });
+
+  assert.strictEqual(c.budgetMaxAtteint_(), false, 'sous 10 $ au départ du run');
+  // 0,60 $ dépensés pendant le run courant (600 000 input tokens Haiku 4.5 à 1 $/MTok) → 10,10 $
+  c.enregistrerUsage_('claude-haiku-4-5-20251001', { input_tokens: 600000, output_tokens: 0 });
+  assert.strictEqual(c.budgetMaxAtteint_(), true, 'franchissement temps réel coupé avant flushUsage_');
+});
+
+test('budgetMaxAtteint_ : Llm.fetchAvecRetry_ = 0 fetch réseau et Pipeline.gererEchec_ = 0 quarantaine', () => {
+  const store = {};
+  let nbFetch = 0;
+  let nbEchec = 0;
+  let indexAjoute = 0;
+  const c = load(['Config.gs', 'Cout.gs', 'DriveRest.gs', 'Ocr.gs', 'Entites.gs', 'Consolidation.gs', 'Missions.gs', 'Reset.gs', 'Router.gs', 'Gemini.gs', 'Llm.gs', 'Pipeline.gs'], {
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (k in store ? store[k] : null),
+        setProperty: (k, v) => { store[k] = String(v); },
+      }),
+    },
+    UrlFetchApp: {
+      fetch: () => { nbFetch += 1; return { getResponseCode: () => 200, getContentText: () => '{}' }; },
+    },
+  });
+  c.reinitialiserUsage_();
+  c.reinitialiserFreinBudget_();
+  store[c.cleCoutMois_()] = JSON.stringify({ hin: 10 * 1e6, hout: 0, sin: 0, sout: 0, appels: 10 });
+
+  assert.strictEqual(c.fetchAvecRetry_('https://api.anthropic.com/v1/messages', {}, 'claude-haiku-4-5-20251001'), null);
+  assert.strictEqual(nbFetch, 0, 'zéro appel réseau dès que le plafond dur est atteint');
+
+  c.incrementerEchec_ = () => { nbEchec += 1; return 99; };
+  c.indexAjouter_ = () => { indexAjoute += 1; };
+  c.gererEchec_({ cle: 'gmail|123|0', nom: 'test.pdf' }, 'simulé');
+  assert.strictEqual(nbEchec, 0, 'aucun compteur d’échec incrémenté sous plafond dur');
+  assert.strictEqual(indexAjoute, 0, 'aucune mise en quarantaine sous plafond dur');
+});
+
 test('jetonsParFamille_ : sépare Haiku 5.5, Sonnet 5.5 et les anciens, cache compris (preuve du modèle appelé)', () => {
   const j = plat(ctx.jetonsParFamille_({
     h55in: 100, h55out: 20, h55cw: 5, h55cr: 0,
