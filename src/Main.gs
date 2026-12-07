@@ -388,6 +388,10 @@ function tickDriveAI() {
     var gBudgetTick = function () { return estBudgetDepasse() ? 'budget de tick épuisé' : null; };
     var gBudgetStandard = function () { return estBudgetDepasseStandard() ? 'budget standard épuisé' : null; };
     var gFreinCampagnes = function () { return budgetCampagnesAtteint_() ? 'frein budget campagnes' : null; };
+    var gBudgetMax = function () {
+      return typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()
+        ? 'plafond budget mensuel atteint (' + CONFIG.LLM_BUDGET_MAX + ' $)' : null;
+    };
     var gResetEnCours = function () { return resetEnCours_() ? 'reset en cours' : null; };
     var gResetActif = function () { return CONFIG.RESET_ACTIF ? null : 'désactivée (CONFIG)'; };
     // Flux Gmail (intake-gmail, tri-gmail) : quota journalier épuisé → l'étape sort en silence.
@@ -521,9 +525,9 @@ function tickDriveAI() {
     if (!estPannePlateforme_()) {
     // Étapes NUES de l'intake (aucun `onErreur`) : l'erreur est enregistrée PUIS RE-LEVÉE telle
     // quelle — exactement la sémantique d'avant (elle remonte au finally du tick).
-    etapeSuivie_('intake-gmail', [gPanneGmail], function () { traiterGmail_(estBudgetDepasse); });       // source 1 : PJ Gmail
+    etapeSuivie_('intake-gmail', [gPanneGmail, gBudgetMax], function () { traiterGmail_(estBudgetDepasse); });       // source 1 : PJ Gmail
     if (estPanneGmail_()) suiviSkip_('intake-gmail', 'quota Gmail épuisé');
-    etapeSuivie_('intake-depots', [gBudgetTick], function () {
+    etapeSuivie_('intake-depots', [gBudgetTick, gBudgetMax], function () {
       // Sous coupe-circuit quotidien (>= 78 min/j), on saute `veillerDrive_` et on borne
       // `traiterDepots_` à 15 s pour éviter de crever le mur des ~90 min/j Google.
       var quotaAtteint = !!gQuotaJour();
@@ -537,7 +541,7 @@ function tickDriveAI() {
     // Source 3 : fichiers PARTAGÉS récents (ADR-0005). COPIE dans l'arbo (comme Gmail), pipeline commun.
     // ENVELOPPÉE : un échec réseau (liste/quota Drive) ne doit jamais bloquer l'analyse des mails ci-dessous
     // ni le reste du tick. Budget-gatée : ne démarre pas si l'intake documentaire a déjà épuisé le budget.
-    etapeSuivie_('intake-partages', [gBudgetTick], function () { collecterPartages_(estBudgetDepasse); },
+    etapeSuivie_('intake-partages', [gBudgetTick, gBudgetMax], function () { collecterPartages_(estBudgetDepasse); },
       function (e) { journalErreur_('Partages', 'Collecte des fichiers partagés différée : ' + e); });
 
     // ⚖️ ORDRE D'ÉQUITÉ STRICT (C28-15, décision Marc « équilibre strict » 2026-07-10) : le FLUX
@@ -552,7 +556,7 @@ function tickDriveAI() {
     // ni Sonnet ×2 et bornés par `TRI_MAX_FILS_PAR_RUN`) empêche cette famine à chaque tick.
     // ENVELOPPÉS : une erreur (quota compris — détectée par signalerPanneGmail_ dans le catch) ne
     // bloque jamais la suite du tick.
-    etapeSuivie_('tri-gmail', [gBudgetStandard, gPanneGmail], function () { trierFilsGmail_(estBudgetDepasseStandard); },
+    etapeSuivie_('tri-gmail', [gBudgetStandard, gPanneGmail, gBudgetMax], function () { trierFilsGmail_(estBudgetDepasseStandard); },
       function (e) {
         if (!signalerPanneGmail_(e)) journalErreur_('TriGmail', 'Tri Gmail différé : ' + e);
       });

@@ -97,7 +97,7 @@ const CONTRAT = [
   'compterRestantMigration_', 'compterRestantReanalyse_', 'compterCampagneDossier_',
   'majCompteurCampagne_', 'finaliserCompteurCampagne_',
   'exporterTexteNatif_', 'exportNatifMime_', // natifs Google lisibles (R3)
-  'budgetCampagnesAtteint_', 'reinitialiserFreinBudget_', // frein budget campagnes (R3, §2.6)
+  'budgetCampagnesAtteint_', 'budgetMaxAtteint_', 'reinitialiserFreinBudget_', // freins budget (R3, §2.6, plafond dur)
   'appliquerRangementInitial_', 'appliquerRejeuSiNouvelleVersion_', 'rangementTermine_',
   'estCleEchecObsolete_', 'purgerEchecsObsoletes_',
   'appliquerRelancesQuarantaine_',

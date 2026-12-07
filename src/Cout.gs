@@ -129,6 +129,17 @@ function flushUsage_() {
     try { journalErreur_('Cout', 'Ventilation des coûts abandonnée ce mois-ci (Property trop grosse) : ' + e); } catch (e2) { }
   }
   _usageRun = null;
+  _coutMoisBaseDollars = null;
+  _coutMoisBaseCle = '';
+}
+
+function notifierFreinUneFois_(props, propCle, marque, message) {
+  try {
+    if (props.getProperty(propCle) !== marque) {
+      props.setProperty(propCle, marque);
+      journalInfo_('Cout', message);
+    }
+  } catch (e2) { /* annonce différée au prochain run */ }
 }
 
 /**
@@ -137,7 +148,13 @@ function flushUsage_() {
  * mois quand il s'enclenche. Le flux vivant n'est jamais gaté par ce frein.
  */
 var _freinBudget = null;
-function reinitialiserFreinBudget_() { _freinBudget = null; }
+var _coutMoisBaseDollars = null;
+var _coutMoisBaseCle = '';
+function reinitialiserFreinBudget_() {
+  _freinBudget = null;
+  _coutMoisBaseDollars = null;
+  _coutMoisBaseCle = '';
+}
 function budgetCampagnesAtteint_() {
   if (_freinBudget !== null) return _freinBudget;
   try {
@@ -149,19 +166,51 @@ function budgetCampagnesAtteint_() {
       // relever un frein correctement MESURÉ (la mesure prime sur l'annonce). La mémoire « déjà
       // signalé » inclut le SEUIL : si Marc relève le plafond en cours de mois et que le frein se
       // re-déclenche au nouveau niveau, la re-pause est re-annoncée (jamais silencieuse).
-      try {
-        var marque = cle + '|' + CONFIG.LLM_BUDGET_CAMPAGNES;
-        if (props.getProperty('DriveAI_FREIN_BUDGET') !== marque) {
-          props.setProperty('DriveAI_FREIN_BUDGET', marque);
-          journalInfo_('Cout', 'Budget campagnes atteint (' + CONFIG.LLM_BUDGET_CAMPAGNES +
-            ' $/mois) — rangement/migration/historique EN PAUSE jusqu\'au mois prochain ; le flux vivant continue.');
-        }
-      } catch (e2) { /* annonce différée au prochain run */ }
+      notifierFreinUneFois_(
+        props,
+        'DriveAI_FREIN_BUDGET',
+        cle + '|' + CONFIG.LLM_BUDGET_CAMPAGNES,
+        'Budget campagnes atteint (' + CONFIG.LLM_BUDGET_CAMPAGNES +
+          ' $/mois) — rangement/migration/historique EN PAUSE jusqu\'au mois prochain ; le flux vivant continue.'
+      );
     }
   } catch (e) {
     _freinBudget = false; // mesure illisible → on ne bloque pas (le budget reste une cible, pas un fusible dur)
   }
   return _freinBudget;
+}
+
+/**
+ * PLAFOND DUR mensuel IA (`CONFIG.LLM_BUDGET_MAX`) : coupe TOUT appel LLM (y compris flux vivant)
+ * dès que `coût persisté du mois + usage du run courant >= LLM_BUDGET_MAX`, sans quarantaine.
+ * Tolère une panne de lecture Properties (`false`, même contrat que `budgetCampagnesAtteint_`).
+ * @return {boolean}
+ */
+function budgetMaxAtteint_() {
+  var plafond = typeof CONFIG !== 'undefined' ? Number(CONFIG.LLM_BUDGET_MAX) : 0;
+  if (!(plafond > 0)) return false;
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var cle = cleCoutMois_();
+    if (_coutMoisBaseDollars === null || _coutMoisBaseCle !== cle) {
+      _coutMoisBaseDollars = coutDollars_(lireCoutMois_(props, cle));
+      _coutMoisBaseCle = cle;
+    }
+    var total = _coutMoisBaseDollars + (_usageRun ? coutDollars_(_usageRun) : 0);
+    if (total >= plafond) {
+      notifierFreinUneFois_(
+        props,
+        'DriveAI_FREIN_BUDGET_MAX',
+        cle + '|' + plafond,
+        'Plafond mensuel IA atteint (' + plafond +
+          ' $/mois) — appels LLM en pause jusqu\'au mois prochain ; aucun document perdu ni mis en quarantaine.'
+      );
+      return true;
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
 }
 
 /** Clé de Script Property du mois courant. */
