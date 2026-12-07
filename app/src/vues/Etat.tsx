@@ -36,7 +36,7 @@ import { erreurSimple } from '../erreurSimple';
 import { formaterMontant } from '../explorateur';
 import { CleTexte, Langue, t } from '../i18n';
 
-const BUDGET_CROISIERE = 25; // cible < 25 $/mois (décision propriétaire ADR-0081)
+const BUDGET_CROISIERE = 10; // plafond mensuel IA (décision propriétaire 07/12/2026)
 const ERREURS_MAX = 8;
 const ACTIONS_MAX = 12;
 
@@ -184,12 +184,19 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
     : null;
   const avancement = calculerAvancementClassement(syn.fichiers);
 
+  const coutAffiche = syn.quotasCouts.coutMoisDollars;
+  const jaugeBudget = calculerJaugePlafond(coutAffiche, BUDGET_CROISIERE);
+  const coutMesure = jaugeBudget !== null;
+  const pctBudget = jaugeBudget?.pctBarre ?? null;
+  const budgetMaxAtteint = jaugeBudget !== null && jaugeBudget.niveau === 'crit';
+
   const aAlertesActives =
     syn.moteur.compteLlm.statut === 'panne'
     || syn.moteur.triGmailSante.statut === 'arret'
     || syn.gmail.quotaSuspendu
     || syn.erreurs.quotaGmailJournalAujourdhui
     || quotaJourProche
+    || budgetMaxAtteint
     || moteurBloque
     || nbErreursVisibles > 0
     || (syn.erreurs.nbReorgRefus ?? 0) > 0
@@ -210,11 +217,6 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
     ? t('triGmailNormal', langue)
     : syn.moteur.triGmailSante.statut === 'arret' ? t('triGmailArret', langue) : t('triGmailInconnu', langue);
   const detailTriGmail = nettoyerDetailSante(syn.moteur.triGmailSante.detail);
-
-  const coutAffiche = syn.quotasCouts.coutMoisDollars;
-  const jaugeBudget = calculerJaugePlafond(coutAffiche, BUDGET_CROISIERE);
-  const coutMesure = jaugeBudget !== null;
-  const pctBudget = jaugeBudget?.pctBarre ?? null;
 
   const archivesJour = syn.gmail.archivage.archivesJour;
   const archivesMesurees = archivesJour !== null && Number.isFinite(archivesJour);
@@ -316,6 +318,17 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
                     {`${syn.quotasCouts.tickTempsJourMin!.toLocaleString(locale)} / ${tickPlafondMin.toLocaleString(locale)} min · ${jaugeTempsGoogle.pctReel.toLocaleString(locale)} %`}
                   </span>
                   <span className="variante">{t(quotaJourDepasse ? 'quotaJourDepasseAlerte' : 'quotaJourProcheAlerte', langue)}</span>
+                </span>
+              </div>
+            )}
+            {budgetMaxAtteint && coutAffiche !== null && jaugeBudget && (
+              <div className="etat-ligne">
+                <span>{t('coutMoisLibelle', langue)}</span>
+                <span className="etat-valeur">
+                  <span className="pastille crit">
+                    {`${formaterMontant(coutAffiche, locale)} / ${formaterMontant(BUDGET_CROISIERE, locale, 0)} · ${jaugeBudget.pctReel.toLocaleString(locale)} %`}
+                  </span>
+                  <span className="variante">{t('budgetMaxAtteintAlerte', langue)}</span>
                 </span>
               </div>
             )}

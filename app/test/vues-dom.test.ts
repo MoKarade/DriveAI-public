@@ -1219,18 +1219,18 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(screen.queryByText(/Actualisé à/)).toBeNull();
     });
 
-    it('ADR-0081 (vague 2c) : regroupe les erreurs identiques (×N), les masque en 1 clic Vu et affiche la cible 25 $', () => {
+    it('ADR-0081 (vague 2c) + plafond 10 $ : regroupe les erreurs identiques (×N), les masque en 1 clic Vu et affiche la cible 10 $', () => {
       const recent = datePasseRecent();
       mockEtat.progression = [];
       mockEtat.donnees = donneesBase({
         santeBrut: [
           [`Dernier passage OK : ${recent}`],
-          ['Coût LLM 2026-11 : 13.98 $  (5772 appels)  ·  cible < 25 $/mois  ✅'],
+          ['Coût LLM 2026-12 : 4.50 $  (1090 appels)  ·  cible < 10 $/mois  ✅'],
           ['Tri Gmail : ✅ normal'],
           ['Compte LLM : actif'],
         ],
         telemetrieBrut: [
-          ['llm_cout_mois', '13.98', '$', 'Frein campagnes à 30 $'],
+          ['llm_cout_mois', '4.50', '$', 'Frein campagnes à 10 $'],
         ],
         journalBrut: [
           [recent, 'ERREUR', 'TriGmail', 'Réponse tri tronquée à max_tokens'],
@@ -1240,8 +1240,8 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       });
       render(createElement(Etat, { langue: 'fr' }));
 
-      // Jauge budget alignée à 25 $
-      expect(screen.getByRole('img', { name: /25\s*\$/ })).toBeDefined();
+      // Jauge budget alignée à 10 $
+      expect(screen.getByRole('img', { name: /10\s*\$/ })).toBeDefined();
 
       // 3 occurrences regroupées en 1 ligne ×3 → un seul clic Vu masque les 3
       const regionAlertes = screen.getByRole('region', { name: 'Points d’attention' });
@@ -1305,7 +1305,7 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
           ['tick_temps_jour_min', '151.1', 'min/jour', 'Plafond Google 90 min/j'],
           ['rangement_temps_jour_min', '0', 'min/jour', 'Plafond 60 min/j'],
           ['tri_fond_fils_jour', '76', 'fils/jour', 'Plafond commun 300/j'],
-          ['llm_cout_mois', '5.00', '$', 'Frein campagnes à 30 $'],
+          ['llm_cout_mois', '5.00', '$', 'Frein campagnes à 10 $'],
         ],
       });
 
@@ -1318,15 +1318,34 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(within(regionAlertes).getByText(/Plafond quotidien Google dépassé/)).toBeDefined();
       expect(within(regionAlertes).getByText(/168\s*%/)).toBeDefined();
 
-      // Bloc Plafonds & quotas : temps Google, Tri Gmail aujourd'hui, Budget IA
+      // Bloc Plafonds & quotas : temps Google, Tri Gmail aujourd'hui, Budget IA (5 $ / 10 $ = 50 %)
       expect(screen.getByText('Plafonds & quotas')).toBeDefined();
       expect(screen.getByText('Tri Gmail aujourd’hui')).toBeDefined();
       expect(screen.getByText(/76 \/ 300.*25\s*%/)).toBeDefined();
-      expect(screen.getAllByText(/25\s*\$.*20\s*%/).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText(/10\s*\$.*50\s*%/).length).toBeGreaterThanOrEqual(2);
 
       // Avancement du classement en % + opération En cours maintenant avec %
       expect(screen.getByText('Avancement du classement')).toBeDefined();
       expect(screen.getByText(/3 \/ 4 · 75\s*%/)).toBeDefined();
+    });
+
+    it('Affiche une alerte critique dans Points d’attention dès que le plafond IA 10 $/mois est atteint (>= 100 %)', () => {
+      mockEtat.progression = [];
+      mockEtat.donnees = donneesBase({
+        santeBrut: [
+          [`Dernier passage OK : ${datePasseRecent()}`],
+          ['Compte LLM : actif'],
+          ['Tri Gmail : ✅ normal'],
+        ],
+        telemetrieBrut: [
+          ['llm_cout_mois', '10.20', '$', 'Frein campagnes à 10 $'],
+        ],
+      });
+
+      render(createElement(Etat, { langue: 'fr' }));
+      const regionAlertes = screen.getByRole('region', { name: 'Points d’attention' });
+      expect(within(regionAlertes).getByText(/Plafond mensuel IA atteint/)).toBeDefined();
+      expect(within(regionAlertes).getByText(/102\s*%/)).toBeDefined();
     });
 
     it('ADR-0081 (vague 3b) : affiche les actions récentes, annule en 1 clic les actions réversibles et gère une erreur', async () => {
