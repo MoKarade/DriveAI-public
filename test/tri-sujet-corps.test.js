@@ -452,7 +452,7 @@ test('ADR-0081 — analyserFil_ escalade vers LLM_MODELE_FALLBACK en cas de dout
   ]);
   assert.deepStrictEqual(plain(esc.c.analyserFil_('a@b.test', 'Sujet', 'Corps', LIB)),
     { categorie: 'Finance', suspect: false, aTraiter: true, resume: '' });
-  assert.deepStrictEqual(esc.modeles, ['claude-haiku-5-5', 'claude-sonnet-5-5']);
+  assert.deepStrictEqual(esc.modeles, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
 
   // 2. Suspect → jamais escaladé ; catégorie déjà sûre → jamais escaladée
   const susp = creer(['{"categorie":null,"suspect":true,"aTraiter":false}']);
@@ -477,7 +477,7 @@ test('ADR-0081 — analyserFil_ escalade vers LLM_MODELE_FALLBACK en cas de dout
   plaf.c.CONFIG.TRI_ESCALADE_MAX_PAR_RUN = 1;
   plaf.c.analyserFil_('a@b.test', 'S1', 'C1', LIB);
   assert.strictEqual(plain(plaf.c.analyserFil_('a@b.test', 'S2', 'C2', LIB)).categorie, null);
-  assert.deepStrictEqual(plaf.modeles, ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+  assert.deepStrictEqual(plaf.modeles, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
 
   // 5. Escalade échoue transitoirement → résultat Haiku conservé, jamais null
   const repli = creer(['{"categorie":null,"suspect":false,"aTraiter":false}', null]);

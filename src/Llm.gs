@@ -276,7 +276,7 @@ function classifier_(meta) {
   // PAS en multi-passes sur un échec : sinon un doc qui fait systématiquement planter le parsing
   // (jamais inscrit à l'Index) rejouerait Haiku + N×Sonnet à chaque tick → emballement de coût.
   if (!classif) {
-    journalInfo_('LLM', 'Haiku a échoué, fallback Sonnet pour « ' + meta.nomFichier + ' »');
+    journalInfo_('LLM', 'Petit modèle en échec, repli ' + CONFIG.LLM_MODELE_FALLBACK + ' pour « ' + meta.nomFichier + ' »');
     return appelAnthropic_(CONFIG.LLM_MODELE_FALLBACK, meta);
   }
 
@@ -285,7 +285,7 @@ function classifier_(meta) {
   // auto-classé par Haiku (politique 2026-07-01) et l'escalade multiplierait par 3 les envois
   // de son contenu au LLM pour un gain marginal — prudence + coût.
   if (classif.confiance < CONFIG.SEUIL_CONFIANCE && classif.sensible !== true && escaladeAutorisee_()) {
-    journalInfo_('LLM', 'Analyse approfondie (Sonnet ×' + CONFIG.LLM_ESCALADE_PASSES +
+    journalInfo_('LLM', 'Analyse approfondie (' + CONFIG.LLM_MODELE_FALLBACK + ' ×' + CONFIG.LLM_ESCALADE_PASSES +
       ') pour « ' + meta.nomFichier + ' »');
     var approfondi = analyseApprofondie_(meta);
     if (approfondi && approfondi.confiance >= classif.confiance) classif = approfondi;

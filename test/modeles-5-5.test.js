@@ -27,11 +27,11 @@ test('aucun ancien modèle dans le moteur : Haiku 4.x, Sonnet 4.x et Sonnet 5 (s
   assert.deepStrictEqual(restes, []);
 });
 
-test('les modèles configurés sont ceux de la génération 5.5', () => {
+test('les modèles configurés sont 100 % Gemini (3.5 Flash-Lite + 4 Hydrogen)', () => {
   const c = load(['Config.gs']);
-  assert.strictEqual(c.CONFIG.LLM_MODELE, 'claude-haiku-5-5');
-  assert.strictEqual(c.CONFIG.LLM_MODELE_FALLBACK, 'claude-sonnet-5-5');
-  assert.strictEqual(c.CONFIG.ANALYSE_V2_MODELE, 'claude-sonnet-5-5');
+  assert.strictEqual(c.CONFIG.LLM_MODELE, 'gemini-3.5-flash-lite');
+  assert.strictEqual(c.CONFIG.LLM_MODELE_FALLBACK, 'gemini-4-hydrogen');
+  assert.strictEqual(c.CONFIG.ANALYSE_V2_MODELE, 'gemini-4-hydrogen');
 });
 
 test('avecReglages_ : Haiku 5.5 sans réflexion, effort bas ; le corps est complété, pas copié', () => {

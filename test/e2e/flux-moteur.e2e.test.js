@@ -140,7 +140,7 @@ function creerWorkspaceE2E(opts) {
     DriveAI_PROFIL_ID: 'FICTIF_PROFIL_ID_01',
     DriveAI_SHEET_ID: 'FICTIF_SHEET_ETAT_01',
     DriveAI_FORM_ID: 'FICTIF_FORM_ID_01',
-    DriveAI_ANTHROPIC_KEY: 'k',
+    DriveAI_GEMINI_KEY: 'k-gemini-fictif',
     DriveAI_VERSION: 'P3.0',
     DriveAI_DEQUARANTAINE: 'q2',
     DriveAI_SEED_ENTITES: 'seed-1',
@@ -643,6 +643,39 @@ function creerWorkspaceE2E(opts) {
     return '';
   }
 
+  function vueRequeteDepuisGemini(body) {
+    const sysParts = (body && body.systemInstruction && body.systemInstruction.parts) || [];
+    const system = sysParts.map((p) => p.text || '').join('\n\n');
+    const contents = (body && body.contents) || [];
+    const messages = contents.map((m) => ({
+      role: m.role === 'model' ? 'assistant' : 'user',
+      content: (m.parts || []).map((p) => p.text || '').join('\n'),
+    }));
+    return { system, messages };
+  }
+
+  function convertirReponseVersGemini(rep) {
+    if (!rep || rep.getResponseCode() !== 200) return rep;
+    const raw = String(rep.getContentText() || '{}');
+    let data;
+    try { data = JSON.parse(raw); } catch (e) { return rep; }
+    if (data && data.candidates) return rep;
+    const parts = (data.content || []).map((b) => (b && b.type === 'text' ? { text: b.text || '' } : b));
+    let finishReason = 'STOP';
+    if (data.stop_reason === 'refusal') finishReason = 'SAFETY';
+    else if (data.stop_reason === 'max_tokens') finishReason = 'MAX_TOKENS';
+    const u = data.usage || {};
+    const cached = Number(u.cache_read_input_tokens) || 0;
+    return reponseHttp(200, {
+      candidates: [{ content: { parts }, finishReason }],
+      usageMetadata: {
+        promptTokenCount: (Number(u.input_tokens) || 0) + cached,
+        candidatesTokenCount: Number(u.output_tokens) || 0,
+        cachedContentTokenCount: cached,
+      },
+    });
+  }
+
   function reponseAnthropicParDefaut(body) {
     const sys = Array.isArray(body.system) ? body.system.map((b) => b.text).join('\n') : String(body.system || '');
     const msg = String((body.messages && body.messages[0] && body.messages[0].content) || '');
@@ -1005,12 +1038,18 @@ function creerWorkspaceE2E(opts) {
         // 7) API Gemini
         if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
           spies.geminiCalls++;
+          spies.llmCalls++;
           const body = JSON.parse(payloadStr || '{}');
           if (hooks.geminiHandler) {
             const rep = hooks.geminiHandler(String(url), body, reqOpts.headers || {}, spies.geminiCalls);
             if (rep) return rep;
           }
-          return reponseHttp(500, { error: { message: 'Gemini non configuré dans ce test' } });
+          const vue = vueRequeteDepuisGemini(body);
+          if (hooks.llmHandler) {
+            const rep = hooks.llmHandler(vue, spies.llmCalls, reqOpts.headers || {});
+            if (rep) return convertirReponseVersGemini(rep);
+          }
+          return convertirReponseVersGemini(reponseAnthropicParDefaut(vue));
         }
 
         throw new Error('URL non mockée dans MockWorkspace : ' + url);
@@ -1614,9 +1653,9 @@ test('T1.7.5 [Contrat M1] Garde avant archivage : second libellé requis (\'⏰ 
 
 // --- F-E2E-8 : Robustesse, Quotas Gmail, LLM stop_reason, Sans Gemini Key & Sanctuaire ---
 
-test('T1.8.1 [Existant] Tick complet sans DriveAI_GEMINI_KEY : Anthropic actif, observabilité complète, verrou relâché', () => {
+test('T1.8.1 [Existant] Tick complet 100 % Gemini sans DriveAI_ANTHROPIC_KEY : Gemini actif, observabilité complète, verrou relâché', () => {
   const ws = creerWorkspaceE2E();
-  assert.strictEqual(ws.props.DriveAI_GEMINI_KEY, undefined);
+  assert.strictEqual(ws.props.DriveAI_ANTHROPIC_KEY, undefined);
   const pdfBytes = Buffer.from('%PDF-1.4-tick-complet', 'utf8');
   ws.enregistrerOcrPj(pdfBytes, 'Facture Hydro-Exemple 2026-03-15');
   ws.ajouterFil({
@@ -1629,8 +1668,8 @@ test('T1.8.1 [Existant] Tick complet sans DriveAI_GEMINI_KEY : Anthropic actif, 
 
   ws.c.tickDriveAI();
 
-  assert.strictEqual(ws.spies.geminiCalls, 0, 'zéro appel Gemini');
-  assert.ok(ws.spies.llmCalls >= 1, 'Anthropic actif');
+  assert.ok(ws.spies.geminiCalls >= 1, 'Gemini actif');
+  assert.strictEqual(ws.spies.httpRequests.filter((r) => r.url === 'https://api.anthropic.com/v1/messages').length, 0, 'zéro appel Anthropic');
   assert.strictEqual(ws.spies.lockAcquires, 1);
   assert.strictEqual(ws.spies.lockReleases, 1, 'verrou toujours libéré');
   const sante = ws.lireOnglet('Santé').map((r) => r[0]);
@@ -1769,10 +1808,11 @@ test('T1.8.5 [Existant] Sanctuaire 04 · Immigration, zéro suppression et confi
   ws.c.trierFilsGmail_(() => false);
   ws.c.appliquerRangementInitial_(() => false);
 
-  // Vérification confidentialité LLM : corps absent du message utilisateur envoyé à Anthropic
+  // Vérification confidentialité LLM : corps absent du message utilisateur envoyé au LLM
   const appelsTri = ws.spies.httpRequests
-    .filter((r) => r.url === 'https://api.anthropic.com/v1/messages')
-    .map((r) => String(JSON.parse(r.payload).messages[0].content || ''));
+    .filter((r) => String(r.url).startsWith('https://generativelanguage.googleapis.com/'))
+    .map((r) => String(JSON.parse(r.payload).contents[0].parts[0].text || ''));
+  assert.ok(appelsTri.length >= 1, 'au moins un appel Gemini');
   assert.ok(appelsTri.every((u) => !u.includes('CORPS-IMMIGRATION-CONFIDENTIEL-01') && !u.includes('<<<CORPS>>>')),
     'corps zone protégée jamais envoyé au LLM');
   assert.strictEqual(fImmPromo.inInbox, true, 'promo non-lue en zone protégée jamais archivée');
@@ -2225,9 +2265,9 @@ test('T2.7.5 [Existant] Neutralisation d\'injection de balises <<<FIN>>> / <<<CO
 
   ws.c.trierFilsGmail_(() => false);
 
-  const req = ws.spies.httpRequests.find((r) => r.url === 'https://api.anthropic.com/v1/messages');
+  const req = ws.spies.httpRequests.find((r) => String(r.url).startsWith('https://generativelanguage.googleapis.com/'));
   const body = JSON.parse(req.payload);
-  const userContent = body.messages[0].content;
+  const userContent = body.contents[0].parts[0].text;
   assert.strictEqual((userContent.match(/<<<CORPS>>>/g) || []).length, 1, 'une seule balise <<<CORPS>>> ouvrante');
   assert.strictEqual((userContent.match(/<<<FIN>>>/g) || []).length, 1, 'une seule balise <<<FIN>>> fermante');
 });
@@ -2236,6 +2276,7 @@ test('T2.7.5 [Existant] Neutralisation d\'injection de balises <<<FIN>>> / <<<CO
 
 test('T2.8.1 [Existant] Modèle gemini-3.5-flash-lite sans DriveAI_GEMINI_KEY → 401 synthétique, 0 appel réseau, 0 quarantaine', () => {
   const ws = creerWorkspaceE2E({
+    props: { DriveAI_GEMINI_KEY: null },
     config: { LLM_MODELE: 'gemini-3.5-flash-lite', ANALYSE_V2: false },
   });
   assert.strictEqual(ws.props.DriveAI_GEMINI_KEY, undefined);
@@ -2304,8 +2345,8 @@ test('T2.8.3 [Existant] Zone protégée : mots courts (\'arc\', \'cra\') en mot 
     corps: 'CORPS-ANODIN-ECRAN-01 merci de répondre.',
   });
   ws.c.trierFilsGmail_(() => false);
-  const reqAnodin = ws.spies.httpRequests.find((r) => r.url === 'https://api.anthropic.com/v1/messages');
-  const userAnodin = String(JSON.parse(reqAnodin.payload).messages[0].content || '');
+  const reqAnodin = ws.spies.httpRequests.find((r) => String(r.url).startsWith('https://generativelanguage.googleapis.com/'));
+  const userAnodin = String(JSON.parse(reqAnodin.payload).contents[0].parts[0].text || '');
   assert.ok(userAnodin.includes('CORPS-ANODIN-ECRAN-01'), 'Marc / écran ne déclenchent pas la zone protégée');
 
   // "CSQ" mot entier dans le corps → active la zone protégée et masque le corps
@@ -2319,8 +2360,8 @@ test('T2.8.3 [Existant] Zone protégée : mots courts (\'arc\', \'cra\') en mot 
   });
   ws.c.reinitialiserIndexCache_();
   ws.c.trierFilsGmail_(() => false);
-  const reqCsq = ws.spies.httpRequests.find((r) => r.url === 'https://api.anthropic.com/v1/messages');
-  const userCsq = String(JSON.parse(reqCsq.payload).messages[0].content || '');
+  const reqCsq = ws.spies.httpRequests.find((r) => String(r.url).startsWith('https://generativelanguage.googleapis.com/'));
+  const userCsq = String(JSON.parse(reqCsq.payload).contents[0].parts[0].text || '');
   assert.ok(!userCsq.includes('CORPS-CSQ-SECRET') && !userCsq.includes('<<<CORPS>>>'),
     'CSQ active la zone protégée et bloque l\'envoi du corps');
 });
@@ -2386,7 +2427,7 @@ test('T2.8.5 [Existant] Quarantaine après 3 échecs isolés + relance via ongle
  * TIER 3 — COMBINAISONS INTER-FONCTIONNALITÉS (5 tests pairwise)
  * ========================================================================== */
 
-test('T3.1 [Existant + Contrat M1] Gmail PJ + Dédup Partages + Voie rapide .py sans DriveAI_GEMINI_KEY (F-E2E-5 × F-E2E-8)', () => {
+test('T3.1 [Existant + Contrat M1] Gmail PJ + Dédup Partages + Voie rapide .py sur Gemini sans Anthropic (F-E2E-5 × F-E2E-8)', () => {
   const ws = creerWorkspaceE2E();
   const pdfBytes = Buffer.from('%PDF-1.4-pairwise-t31', 'utf8');
   ws.enregistrerOcrPj(pdfBytes, 'Facture Hydro-Exemple 2026-03-15');
@@ -2424,7 +2465,8 @@ test('T3.1 [Existant + Contrat M1] Gmail PJ + Dédup Partages + Voie rapide .py 
   assert.strictEqual(lPartage[10], lGmail[8], 'Exemplaire = fileId Gmail');
   assert.strictEqual(lPy[5], 'technique');
   assert.strictEqual(lPy[8], py.id, '[Contrat M1] fileId propagé sur voie rapide _Technique');
-  assert.strictEqual(ws.spies.geminiCalls, 0);
+  assert.ok(ws.spies.geminiCalls >= 1, 'Gemini actif');
+  assert.strictEqual(ws.spies.httpRequests.filter((r) => r.url === 'https://api.anthropic.com/v1/messages').length, 0, 'zéro appel Anthropic');
 });
 
 test('T3.2 [Contrat M1] Boîte mouvante + Garde libellé manquant puis rétabli (F-E2E-6 × F-E2E-7)', () => {
@@ -2580,9 +2622,9 @@ test('T3.5 [Existant + Contrat M1] Refus LLM stop_reason:\'refusal\' + fil sain 
  * TIER 4 — SCÉNARIOS RÉELS BOUT-EN-BOUT (3 scénarios multi-étapes — S3, S4, S5)
  * ========================================================================== */
 
-test('T4.S3 [Existant + Contrat M1] Scénario S3 : Cycle multi-passes complet PJ Gmail → Drive Index + Partages/Dépôts + voies rapides sans DriveAI_GEMINI_KEY', () => {
+test('T4.S3 [Existant + Contrat M1] Scénario S3 : Cycle multi-passes complet PJ Gmail → Drive Index + Partages/Dépôts + voies rapides sur Gemini', () => {
   const ws = creerWorkspaceE2E();
-  assert.strictEqual(ws.props.DriveAI_GEMINI_KEY, undefined);
+  assert.strictEqual(ws.props.DriveAI_ANTHROPIC_KEY, undefined);
 
   const pdfBytes = Buffer.from('%PDF-1.4-scenario-s3-hydro', 'utf8');
   ws.enregistrerOcrPj(pdfBytes, 'Facture Hydro-Exemple 2026-03-15');
@@ -2805,8 +2847,8 @@ test('T4.S5 [Existant + Contrat M1] Scénario S5 : Crise mixte (quota Gmail, sto
   assert.strictEqual(fImm.inInbox, true, 'fil protégé promo non lu jamais archivé');
   assert.ok(!fImm.labels.has('⏰ À traiter'), 'jamais ⏰ À traiter en zone protégée');
   assert.ok(ws.spies.httpRequests
-    .filter((r) => r.url === 'https://api.anthropic.com/v1/messages')
-    .every((r) => !String(JSON.parse(r.payload).messages[0].content || '').includes('CORPS-S5-IMMIGRATION-CONFIDENTIEL')),
+    .filter((r) => String(r.url).startsWith('https://generativelanguage.googleapis.com/'))
+    .every((r) => !String(JSON.parse(r.payload).contents[0].parts[0].text || '').includes('CORPS-S5-IMMIGRATION-CONFIDENTIEL')),
   'corps immigration jamais envoyé au LLM');
 
   // Vérif stop_reason & quota Gmail écriture

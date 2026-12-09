@@ -54,9 +54,14 @@ test('cleLlm_ : Gemini ne demande JAMAIS la clé Anthropic (elle peut ne plus ex
   assert.throws(() => c.cleLlm_('claude-haiku-5-5'), /absente/);
 });
 
-test('CONFIG : cette étape ne change AUCUN modèle appelé (la bascule est l\'étape 5) ; les deux Gemini sont nommés', () => {
-  const { CONFIG } = ctx();
-  assert.ok(/^claude-/.test(CONFIG.LLM_MODELE) && /^claude-/.test(CONFIG.LLM_MODELE_FALLBACK) && /^claude-/.test(CONFIG.ANALYSE_V2_MODELE));
+test('CONFIG : bascule 100 % Gemini active (3.5 Flash-Lite + 4 Hydrogen) sans modèle Claude actif', () => {
+  const { CONFIG, estModeleGemini_ } = ctx();
+  assert.strictEqual(CONFIG.LLM_MODELE, 'gemini-3.5-flash-lite');
+  assert.strictEqual(CONFIG.LLM_MODELE_FALLBACK, 'gemini-4-hydrogen');
+  assert.strictEqual(CONFIG.ANALYSE_V2_MODELE, 'gemini-4-hydrogen');
+  assert.strictEqual(estModeleGemini_(CONFIG.LLM_MODELE), true);
+  assert.strictEqual(estModeleGemini_(CONFIG.LLM_MODELE_FALLBACK), true);
+  assert.strictEqual(estModeleGemini_(CONFIG.ANALYSE_V2_MODELE), true);
   assert.strictEqual(CONFIG.GEMINI_MODELE_PETIT, 'gemini-3.5-flash-lite');
   assert.strictEqual(CONFIG.GEMINI_MODELE_GRAND, 'gemini-4-hydrogen');
   assert.ok(CONFIG.LLM_MAX_TOKENS_TRI >= 600, 'LLM_MAX_TOKENS_TRI relevé pour éviter la troncature');
@@ -274,28 +279,45 @@ test('appelAnthropicTexte_ sur un modèle Gemini : texte rendu, jetons rangés d
   assert.strictEqual(s.s55in + s.h55in + s.gl35in, 0);
 });
 
-test('sonderGemini : clé absente → aucun appel, aucune panne posée ; clé présente → un rapport par modèle, HTTP ≠ 200 lisible, DriveAI_LLM_PANNE JAMAIS écrite', () => {
+test('sonderGemini : clé absente → aucun appel ; succès complet → efface une éventuelle DriveAI_LLM_PANNE ; échec → DriveAI_LLM_PANNE jamais écrite', () => {
   const ecrits = [];
+  const supprimes = [];
   let cle = null;
-  const props = { getProperty: (k) => (k === 'DriveAI_GEMINI_KEY' ? cle : null), setProperty: (k, v) => ecrits.push(k), deleteProperty: () => {} };
+  const propsData = { DriveAI_LLM_PANNE: '1700000000000', DriveAI_LLM_ECHECS_SYST: '3' };
+  const props = {
+    getProperty: (k) => (k === 'DriveAI_GEMINI_KEY' ? cle : (k in propsData ? propsData[k] : null)),
+    setProperty: (k, v) => { propsData[k] = String(v); ecrits.push(k); },
+    deleteProperty: (k) => { delete propsData[k]; supprimes.push(k); },
+  };
   let appels = 0;
+  let toutReussit = false;
   const c = load(['Config.gs', 'Cout.gs', 'Llm.gs', 'Gemini.gs'], {
     tronquer_: (s, n) => String(s == null ? '' : s).slice(0, n), journalInfo_: () => {}, journalErreur_: () => {},
     PropertiesService: { getScriptProperties: () => props },
-    UrlFetchApp: { fetch: (u) => { appels++; return /flash-lite/.test(u)
+    UrlFetchApp: { fetch: (u) => { appels++; return (toutReussit || /flash-lite/.test(u))
       ? reponseHttp(200, { candidates: [{ content: { parts: [{ text: 'OK' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 1 } })
       : reponseHttp(403, { error: { status: 'PERMISSION_DENIED' } }); } },
   });
   assert.match(c.sonderGemini(), /absente/);
   assert.strictEqual(appels, 0);
+  assert.strictEqual(supprimes.length, 0);
   cle = 'k';
   const r = c.sonderGemini();
   assert.match(r, /gemini-3\.5-flash-lite : OK/);
   assert.match(r, /gemini-4-hydrogen : ÉCHEC HTTP 403/);
   assert.strictEqual(appels, 2);
   assert.ok(!ecrits.includes('DriveAI_LLM_PANNE'), 'une sonde ratée ne suspend jamais le moteur de production');
+  assert.strictEqual(supprimes.length, 0, 'une sonde partielle ne lève pas une panne existante');
   assert.strictEqual(c.estPannePlateforme_(), false);
   assert.ok(ecrits.some((k) => /^DriveAI_COUT_/.test(k)), 'le coût réel de la sonde est compté');
+
+  toutReussit = true;
+  const rOk = c.sonderGemini();
+  assert.match(rOk, /gemini-3\.5-flash-lite : OK/);
+  assert.match(rOk, /gemini-4-hydrogen : OK/);
+  assert.ok(supprimes.includes('DriveAI_LLM_PANNE') && supprimes.includes('DriveAI_LLM_ECHECS_SYST'),
+    'une sonde 100 % OK relance le moteur sans attendre 1 h');
+
   c.UrlFetchApp = { fetch: () => { throw new Error('DNS'); } };
   assert.match(c.sonderGemini(), /ÉCHEC réseau : Error: DNS/);
   assert.ok(!ecrits.includes('DriveAI_LLM_PANNE') && !ecrits.includes('DriveAI_LLM_ECHECS_SYST'));
@@ -411,9 +433,9 @@ test('VERROU : la clé Gemini n\'est jamais écrite en dur ni dans une URL ; auc
   assert.ok(!manifeste.oauthScopes.some((s) => /generative|aiplatform|cloud-platform/.test(s)), 'aucun scope Google AI');
 });
 
-test('F13 — compatibilité production sans DriveAI_GEMINI_KEY : pipeline V2 + tri Gmail tournent sur Claude sans lire ni échouer sur DriveAI_GEMINI_KEY', () => {
+test('F13 — production 100 % Gemini sans DriveAI_ANTHROPIC_KEY : pipeline V2 + tri Gmail tournent sur Gemini ; si DriveAI_GEMINI_KEY manque, pause propre sans appel réseau', () => {
   const urls = [];
-  const props = { DriveAI_ANTHROPIC_KEY: 'k' }; // DriveAI_GEMINI_KEY absente
+  const props = { DriveAI_GEMINI_KEY: 'k-gemini' }; // DriveAI_ANTHROPIC_KEY absente
   const c = load(['Config.gs', 'Cout.gs', 'Llm.gs', 'Gemini.gs', 'Gmail.gs', 'TriGmail.gs'], {
     tronquer_: (s, n) => String(s == null ? '' : s).slice(0, n),
     journalInfo_: () => {},
@@ -429,9 +451,8 @@ test('F13 — compatibilité production sans DriveAI_GEMINI_KEY : pipeline V2 + 
       fetch: (url) => {
         urls.push(url);
         return reponseHttp(200, {
-          content: [{ type: 'text', text: '{"categorie":"Finance","suspect":false,"aTraiter":false}' }],
-          stop_reason: 'end_turn',
-          usage: { input_tokens: 10, output_tokens: 5 },
+          candidates: [{ content: { parts: [{ text: '{"categorie":"Finance","suspect":false,"aTraiter":false}' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, cachedContentTokenCount: 0 },
         });
       },
     },
@@ -442,14 +463,14 @@ test('F13 — compatibilité production sans DriveAI_GEMINI_KEY : pipeline V2 + 
   assert.deepStrictEqual(resTri, { categorie: 'Finance', suspect: false, aTraiter: false, resume: '' });
   const resTexte = c.appelAnthropicTexte_(c.CONFIG.ANALYSE_V2_MODELE, 'S', 'C', 100);
   assert.ok(typeof resTexte === 'string' && resTexte.length > 0);
-  assert.ok(urls.every((u) => u === 'https://api.anthropic.com/v1/messages'), 'tous les appels restent sur Anthropic');
-  assert.match(c.sonderGemini(), /absente/);
-  assert.strictEqual(urls.length, 2, 'sonderGemini sans clé ne fait aucun appel réseau');
+  assert.ok(urls.length === 2 && urls.every((u) => String(u).startsWith('https://generativelanguage.googleapis.com/')),
+    '100 % des appels partent chez Gemini, zéro Anthropic');
   assert.strictEqual(c.estPannePlateforme_(), false);
   assert.ok(!('DriveAI_LLM_PANNE' in props));
 
-  // Un modèle Gemini sans DriveAI_GEMINI_KEY déclenche proprement la panne plateforme (retour null, 0 réseau).
-  c.CONFIG.LLM_MODELE = 'gemini-3.5-flash-lite';
+  // Sans DriveAI_GEMINI_KEY : panne plateforme posée proprement (retour null, 0 réseau supplémentaire).
+  delete props.DriveAI_GEMINI_KEY;
+  assert.match(c.sonderGemini(), /absente/);
   const resSansCle = c.analyserFil_('Banque <c@banque.exemple>', 'Relevé', 'Contenu', ['Finance']);
   assert.strictEqual(resSansCle, null, 'transitoire → aucune clé Index consommée');
   assert.strictEqual(c.estPannePlateforme_(), true);
