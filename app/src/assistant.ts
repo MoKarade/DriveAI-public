@@ -303,22 +303,73 @@ export function validerActionAssistant(action: unknown): action is ActionPropose
   return true;
 }
 
+function normaliserSansControle(texte: string): string {
+  let out = '';
+  for (let i = 0; i < texte.length; i++) {
+    if (texte.charCodeAt(i) > 32) out += texte[i];
+  }
+  return out.toLowerCase();
+}
+
+function cssEstSur(css: string): boolean {
+  const low = normaliserSansControle(css);
+  return !low.includes('http://')
+    && !low.includes('https://')
+    && !low.includes('//')
+    && !low.includes('javascript:')
+    && !low.includes('expression(')
+    && !low.includes('@import');
+}
+
+function assainirHtmlMiniApp(html: string): string {
+  const borne = String(html ?? '').slice(0, MINI_APP_MAX_CARS);
+  if (typeof DOMParser === 'undefined') {
+    return echapperHtml(borne);
+  }
+  const doc = new DOMParser().parseFromString(borne, 'text/html');
+  for (const el of Array.from(doc.querySelectorAll('script, base, meta, link, iframe, object, embed, form'))) {
+    el.remove();
+  }
+  for (const st of Array.from(doc.querySelectorAll('style'))) {
+    if (!cssEstSur(st.textContent ?? '')) st.remove();
+  }
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'noscript' && tag.includes('script')) {
+      while (el.firstChild) el.parentNode?.insertBefore(el.firstChild, el);
+      el.remove();
+      continue;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      const attrNom = attr.name.toLowerCase();
+      if (attrNom.startsWith('on') || attrNom === 'srcdoc') {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (attrNom === 'style') {
+        if (!cssEstSur(attr.value)) el.removeAttribute(attr.name);
+        continue;
+      }
+      if (attrNom === 'src' || attrNom === 'href' || attrNom === 'action' || attrNom === 'formaction' || attrNom === 'xlink:href') {
+        const val = normaliserSansControle(attr.value);
+        const interdit =
+          val.startsWith('http://')
+          || val.startsWith('https://')
+          || val.startsWith('//')
+          || val.startsWith('javascript:')
+          || (val.startsWith('data:') && !val.startsWith('data:image/'));
+        if (interdit) el.removeAttribute(attr.name);
+      }
+    }
+  }
+  return doc.body.innerHTML;
+}
+
 /**
  * Nettoie et enveloppe du HTML dans un document complet avec CSP stricte sans script ni accès réseau.
  */
 export function construireSrcDocMiniApp(html: string, titre: string, langue: Langue): string {
-  const propre = String(html ?? '')
-    .slice(0, MINI_APP_MAX_CARS)
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<script\b[^>]*\/?>/gi, '')
-    .replace(/<base\b[^>]*>/gi, '')
-    .replace(/<meta\b[^>]*http-equiv[^>]*>/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\b(src|href|action)\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, '$1=$2#$2')
-    .replace(/\b(src|href|action)\s*=\s*https?:\/\/[^\s>]+/gi, '$1="#"')
-    .replace(/url\(\s*(['"]?)https?:\/\/[^)]*\)/gi, 'none')
-    .replace(/https?:\/\//gi, 'blocked:')
-    .replace(/javascript\s*:/gi, 'blocked:');
+  const propre = assainirHtmlMiniApp(html);
 
   const cssBase = [
     ':root{color-scheme:light dark;font-family:system-ui,-apple-system,sans-serif;}',
