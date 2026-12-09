@@ -65,6 +65,7 @@ function parserTriGmailSante(lignes: string[]): EtatTriGmailSante {
 
 function parserMaintenanceSante(lignes: string[]): LigneMaintenanceSante[] {
   const sorties: LigneMaintenanceSante[] = [];
+  const vues = new Set<string>();
   const motifs: Array<{
     cle: LigneMaintenanceSante['cle'];
     libelle: string;
@@ -79,12 +80,15 @@ function parserMaintenanceSante(lignes: string[]): LigneMaintenanceSante[] {
     for (const mDef of motifs) {
       const m = mDef.re.exec(l);
       if (m) {
-        sorties.push({
-          cle: mDef.cle,
-          libelle: mDef.libelle,
-          detail: m[1].trim(),
-          ligneComplete: l,
-        });
+        if (!vues.has(mDef.cle)) {
+          vues.add(mDef.cle);
+          sorties.push({
+            cle: mDef.cle,
+            libelle: mDef.libelle,
+            detail: m[1].trim(),
+            ligneComplete: l,
+          });
+        }
         break;
       }
     }
@@ -127,7 +131,8 @@ export function statutLisible(statut: string): string {
   switch (statut) {
     case 'tri33-route': case 'tri33-04-route': return 'classé';
     case 'tri33-doublon': return 'doublon';
-    case 'tri33-reste': case 'tri33-04-reste': return 'à trier';
+    case 'tri33-reste': return 'à trier';
+    case 'tri33-04-reste': return 'manuel';
     default: return statut;
   }
 }
@@ -164,7 +169,7 @@ const PREFIXES_FICHIER_DERNIER_SEG = ['tri33', 'tri33p', 'tri33llm', 'tri33-04',
 
 export function cleEtatIndex(cle: string): string {
   const seg = cle.split('|');
-  if (seg[0] === 'tri' && seg[1]) return 'fil|' + seg[1];
+  if (seg[0] === 'tri' && seg[1] && seg[1] !== 'unsub') return 'fil|' + seg[1];
   if ((seg[0] === 'drive' || seg[0] === 'shared') && seg[1]) return 'fichier|' + seg[1];
   if (seg[0] === 'migre' && seg[2]) return 'fichier|' + seg[2];
   if (PREFIXES_FICHIER_DERNIER_SEG.indexOf(seg[0]) !== -1 && seg.length >= 2) {
@@ -336,7 +341,7 @@ export function lienGmailPourLigne(l: LigneIndex): string {
 
 /** Fils suspects (⚠ phishing possible) — laissés en boîte par le moteur (`tri|…`), récents d'abord. */
 export function lignesSuspects(lignes: LigneIndex[]): LigneIndex[] {
-  return lignes.filter((l) => l.statut === 'suspect' && /^tri\|/.test(l.cle)).slice().reverse();
+  return lignes.filter((l) => l.statut === 'suspect' && /^tri\|(?!unsub\|)/.test(l.cle)).slice().reverse();
 }
 
 /**
@@ -390,9 +395,9 @@ export function compteursIndex(lignes: LigneIndex[]): { documentsClasses: number
   let documentsClasses = 0;
   let mailsTries = 0;
   for (const l of lignes) {
-    if (/^tri\|/.test(l.cle)) {
+    if (/^tri\|(?!unsub\|)/.test(l.cle)) {
       if (l.statut === 'trié' || l.statut === 'tri-a-verifier') mailsTries++;
-    } else if (!/^(intention|tache|event|important|tri-abandon)\|/.test(l.cle) && l.statut === 'classé') {
+    } else if (!CLE_NON_DOCUMENT_SYNTHESE.test(l.cle) && (l.statut === 'classé' || l.statut === 'déplacé')) {
       documentsClasses++;
     }
   }
@@ -1091,6 +1096,7 @@ export interface SyntheseEtat {
     tries: number;
     aVerifier: number;
     totalTries: number;
+    triesAujourdhui: number;
     suspects: number;
     erreurs: number;
     importantsAFaire: number;
@@ -1145,7 +1151,9 @@ export interface SyntheseEtat {
   };
 }
 
-export const CLE_NON_DOCUMENT_SYNTHESE = /^(intention|tache|event|important|brouillon|tri|tri-abandon|dryrunv2|dryruncmp|conso|consoexec|epingle|fusion)\|/;
+export const CLE_NON_DOCUMENT_SYNTHESE = /^(intention|tache|event|important|brouillon|tri|tri-abandon|dryrunv2|dryruncmp|conso|consoexec|epingle|fusion|mission|analyse|retour-orphelin|corrmanuelle|agenda|agenda-exp)\|/;
+const STATUTS_TRAITES_JOUR = new Set(['classé', 'doublon', 'technique', 'média', 'à vérifier', 'manuel']);
+const STATUTS_CONFIANCE_APPLICABLE = new Set(['classé', 'déplacé', 'à vérifier']);
 
 /**
  * Agrège toutes les sources brutes déjà chargées en une vue d'état cohérente sans jamais
@@ -1164,7 +1172,7 @@ export function syntheseEtat(
   const coutsResume = interpreterCoutsResume(donnees.coutsBrut);
   const coutSante = coutDepuisSante(sante.lignes);
 
-  const docs = donnees.index.filter((l) => !CLE_NON_DOCUMENT_SYNTHESE.test(l.cle));
+  const docs = donnees.index.filter((l) => !CLE_NON_DOCUMENT_SYNTHESE.test(l.cle) && l.statut !== 'corbeillé');
   let classe = 0;
   let aTrier = 0;
   let docAVerifier = 0;
@@ -1176,9 +1184,12 @@ export function syntheseEtat(
   let confianceBasse = 0;
 
   for (const d of docs) {
-    if (estConfianceBasse(d)) confianceBasse++;
+    if (STATUTS_CONFIANCE_APPLICABLE.has(d.statut) && estConfianceBasse(d)) confianceBasse++;
     switch (d.statut) {
-      case 'classé': classe++; break;
+      case 'classé':
+      case 'déplacé':
+        classe++;
+        break;
       case 'à trier': aTrier++; break;
       case 'à vérifier': docAVerifier++; break;
       case 'doublon': doublon++; break;
@@ -1193,9 +1204,13 @@ export function syntheseEtat(
   const connus = classe + aTrier + docAVerifier + doublon + manuel + quarantaineOuErreur + technique + media;
   const autres = Math.max(0, docs.length - connus);
 
-  const filsTri = donnees.index.filter((l) => /^tri\|/.test(l.cle));
+  const filsTri = donnees.index.filter((l) => /^tri\|(?!unsub\|)/.test(l.cle));
   const tries = filsTri.filter((l) => l.statut === 'trié').length;
   const gmailAVerifier = filsTri.filter((l) => l.statut === 'tri-a-verifier').length;
+  const triesAujourdhui = traitesLeJour(
+    filsTri.filter((l) => l.statut === 'trié' || l.statut === 'tri-a-verifier'),
+    maintenant,
+  );
   const gmailSuspects = filsTri.filter((l) => l.statut === 'suspect').length;
   const gmailErreurs = donnees.index.filter(
     (l) => /^tri-abandon\|/.test(l.cle) || l.statut === 'tri-erreur',
@@ -1261,12 +1276,13 @@ export function syntheseEtat(
       media,
       autres,
       confianceBasse,
-      traitesAujourdhui: traitesLeJour(docs, maintenant),
+      traitesAujourdhui: traitesLeJour(docs.filter((d) => STATUTS_TRAITES_JOUR.has(d.statut)), maintenant),
     },
     gmail: {
       tries,
       aVerifier: gmailAVerifier,
       totalTries: tries + gmailAVerifier,
+      triesAujourdhui,
       suspects: gmailSuspects,
       erreurs: gmailErreurs,
       importantsAFaire: nbImportants,
@@ -1356,7 +1372,7 @@ export interface AvancementClassement {
 /** Calcule l'avancement global du classement Drive à partir des statuts de l'Index. PURE. */
 export function calculerAvancementClassement(fichiers: SyntheseEtat['fichiers']): AvancementClassement | null {
   const traites = fichiers.classe + fichiers.doublon + fichiers.technique + fichiers.media + fichiers.manuel;
-  const restants = fichiers.aTrier + fichiers.aVerifier + fichiers.quarantaineOuErreur + fichiers.confianceBasse;
+  const restants = fichiers.aTrier + fichiers.aVerifier + fichiers.quarantaineOuErreur;
   const total = traites + restants;
   if (total <= 0) return null;
   const pourcentage = Math.min(100, Math.max(0, Math.round((traites / total) * 1000) / 10));
