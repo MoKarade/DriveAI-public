@@ -177,6 +177,7 @@ function sonderGemini() {
   if (!getCleGemini_()) return 'Clé DriveAI_GEMINI_KEY absente : rien n\'a été appelé (docs/DEPLOIEMENT.md §6).';
   var direct = function (u, o) { return UrlFetchApp.fetch(u, o); };
   var rapport = [];
+  var toutOk = true;
   reinitialiserUsage_();
   var modeles = [CONFIG.GEMINI_MODELE_PETIT, CONFIG.GEMINI_MODELE_GRAND];
   for (var i = 0; i < modeles.length; i++) {
@@ -184,13 +185,20 @@ function sonderGemini() {
     var ligne;
     try {
       var rep = fetchGemini_({ payload: JSON.stringify(corps) }, modeles[i], direct);
-      if (!rep) ligne = 'ÉCHEC (requête impossible, voir le Journal)';
-      else if (rep.getResponseCode() !== 200) ligne = 'ÉCHEC HTTP ' + rep.getResponseCode() + ' : ' + tronquer_(rep.getContentText(), 160);
+      if (!rep) { toutOk = false; ligne = 'ÉCHEC (requête impossible, voir le Journal)'; }
+      else if (rep.getResponseCode() !== 200) { toutOk = false; ligne = 'ÉCHEC HTTP ' + rep.getResponseCode() + ' : ' + tronquer_(rep.getContentText(), 160); }
       else { var data = JSON.parse(rep.getContentText()); enregistrerUsage_(modeles[i], data.usage); ligne = tronquer_(texteReponse_(data).trim(), 20) || '(réponse vide)'; }
-    } catch (e) { ligne = 'ÉCHEC réseau : ' + e; }
+    } catch (e) { toutOk = false; ligne = 'ÉCHEC réseau : ' + e; }
     rapport.push(modeles[i] + ' : ' + ligne);
   }
   try { flushUsage_(); } catch (e) { rapport.push('coût non enregistré : ' + e); }
+  if (toutOk) {
+    try {
+      var props = PropertiesService.getScriptProperties();
+      props.deleteProperty('DriveAI_LLM_PANNE');
+      props.deleteProperty('DriveAI_LLM_ECHECS_SYST');
+    } catch (e2) { }
+  }
   var texte = rapport.join('\n');
   journalInfo_('Gemini', 'Sonde : ' + texte.replace(/\n/g, ' | '));
   return texte;

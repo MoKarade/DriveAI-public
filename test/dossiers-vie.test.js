@@ -223,30 +223,31 @@ test('intégration Pipeline + Llm + Main + DossiersVie : injecte les dossiers ex
     creerRaccourcisEntites_: () => {},
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: (k) => (k === 'DriveAI_ANTHROPIC_KEY' ? 'cle-fictive' : null),
+        getProperty: (k) => (k === 'DriveAI_GEMINI_KEY' ? 'cle-fictive' : null),
       }),
     },
     UrlFetchApp: {
       fetch: (_url, opts) => {
         const body = JSON.parse(opts.payload);
-        payloadsLlm.push(body.messages[0].content);
+        const texte = body.contents
+          ? body.contents[0].parts.map((p) => p.text || '').join('\n')
+          : body.messages[0].content;
+        payloadsLlm.push(texte);
+        const sortie = JSON.stringify({
+          domaine: '05 · Carrière',
+          categorie: 'Emploi & Carrière',
+          entite: 'Alphatek',
+          type_doc: 'Contrat',
+          date_doc: '2026-11-20',
+          emetteur: 'Alphatek',
+          sensible: false,
+          confiance: 0.95,
+        });
         return {
           getResponseCode: () => 200,
           getContentText: () => JSON.stringify({
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                domaine: '05 · Carrière',
-                categorie: 'Emploi & Carrière',
-                entite: 'Alphatek',
-                type_doc: 'Contrat',
-                date_doc: '2026-11-20',
-                emetteur: 'Alphatek',
-                sensible: false,
-                confiance: 0.95,
-              }),
-            }],
-            usage: { input_tokens: 100, output_tokens: 40 },
+            candidates: [{ content: { parts: [{ text: sortie }] }, finishReason: 'STOP' }],
+            usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40, cachedContentTokenCount: 0 },
           }),
         };
       },

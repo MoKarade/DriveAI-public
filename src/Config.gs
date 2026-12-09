@@ -2,7 +2,7 @@
  * Config.gs — Configuration centrale de DriveAI (Phase 1).
  *
  * Aucune donnée secrète ici : la clé API vit dans les Script Properties
- * (`DriveAI_ANTHROPIC_KEY`). Les IDs de dossiers viennent de docs/TAXONOMY.md.
+ * (`DriveAI_GEMINI_KEY`). Les IDs de dossiers viennent de docs/TAXONOMY.md.
  */
 
 var CONFIG = {
@@ -17,12 +17,12 @@ var CONFIG = {
   // --- Seuils & modèle ---
   SEUIL_CONFIANCE: 0.50,                 // sous ce seuil → analyse approfondie (escalade Sonnet), puis
                                          // classé au mieux — plus jamais de file de revue (décision Marc)
-  LLM_MODELE: 'claude-haiku-5-5',        // Haiku par défaut (le moins cher)
-  LLM_MODELE_FALLBACK: 'claude-sonnet-5-5', // fallback ponctuel si Haiku échoue
+  LLM_MODELE: 'gemini-3.5-flash-lite', // petit modèle Gemini par défaut : tri, signaux, questions
+  LLM_MODELE_FALLBACK: 'gemini-4-hydrogen', // grand modèle Gemini 4 en repli / escalade
   LLM_MAX_TOKENS: 600,                   // marge : le tokenizer de la 5.5 compte ~30 % de jetons en plus
   LLM_OCR_MAX_CARS: 4000,                // troncature de l'extrait envoyé au LLM (coût)
   // GEMINI (ADR-0073). Fournisseur choisi par le NOM du modèle ci-dessus (`gemini-…` = Google via `Gemini.gs`) :
-  // l'étape 4 ne change AUCUN modèle, la bascule est l'étape 5. PETIT = tri, mini-check ; GRAND = 2 passes, escalade.
+  // bascule 100 % Gemini active, plus aucun modèle Claude appelé. PETIT = tri, signaux ; GRAND = 2 passes, escalade.
   GEMINI_MODELE_PETIT: 'gemini-3.5-flash-lite', // « Stable », page des modèles relevée le 09/12/2026
   GEMINI_MODELE_GRAND: 'gemini-4-hydrogen',     // « Stable » (Gemini 4), rapide & agentique 1M, relevé le 09/12/2026
   GEMINI_THINKING_LEVEL: 'low',           // thinkingConfig.thinkingLevel ; refusé par l'API → rejeu sans ; '' = non envoyé
@@ -43,7 +43,7 @@ var CONFIG = {
   // (Router.gs) remplace `deciderRoutage_` — schéma étendu (non-document, identité par type, entité
   // unifiée, descripteur jamais « Inconnu », sous-dossier obligatoire). OFF ⇒ pipeline Haiku 1 passe.
   ANALYSE_V2: true,
-  ANALYSE_V2_MODELE: 'claude-sonnet-5-5',   // les 2 passes tournent sur Sonnet (fiabilité > coût, quand ON)
+  ANALYSE_V2_MODELE: 'gemini-4-hydrogen',   // les 2 passes tournent sur Gemini 4 Hydrogen (fiabilité > coût, quand ON)
   ANALYSE_V2_MAX_TOKENS: 1400,              // schéma étendu (15 champs) → marge large (un JSON tronqué = doc en échec)
   ANALYSE_V2_OCR_MAX_CARS: 12000,           // texte envoyé au LLM moins tronqué qu'en Haiku (4000) — analyse plus fine
   // 2ᵉ PASSE CONDITIONNELLE (Vague 3c, décision Marc « Optimiser ») : sauter la passe 2 adversariale
@@ -70,9 +70,6 @@ var CONFIG = {
   // dans la fenêtre TTL (~5 min, campagnes/lots) ne repaient l'input système qu'à 10 %. Ces champs
   // DOIVENT exister pour que `coutDollars_` compte les tokens cache (sinon budget sous-estimé §2.6).
   LLM_PRIX: {
-    // Génération 5.5 : les SEULS modèles appelés aujourd'hui (écriture de cache = ×1,25 l'entrée).
-    haiku55_in: 0.1, haiku55_out: 0.5, haiku55_cw: 0.125, haiku55_cr: 0.01,
-    sonnet55_in: 2, sonnet55_out: 10, sonnet55_cw: 2.5, sonnet55_cr: 0.1,
     // Gemini 4 Hydrogen (dernier modèle Gemini 4 rapide/agentique, page des tarifs relevée le 09/12/2026) :
     // 1,50 $ / 7,50 $, cache implicite 0,075 $, aucune écriture facturée (`cw` = 0).
     gemini4h_in: 1.5, gemini4h_out: 7.5, gemini4h_cw: 0, gemini4h_cr: 0.075,
@@ -82,9 +79,11 @@ var CONFIG = {
     gemini38_in: 0.75, gemini38_out: 3.75, gemini38_cw: 0, gemini38_cr: 0.075,
     // Gemini 3.5 Flash-Lite : 0,30 $ / 2,50 $, cache 0,03 $ (aucune hausse annoncée).
     geminil35_in: 0.3, geminil35_out: 2.5, geminil35_cw: 0, geminil35_cr: 0.03,
-    // HISTORIQUE — plus aucun appel n'y est rangé ; ces prix servent à chiffrer les mois DÉJÀ comptés
-    // dans `DriveAI_COUT_AAAA-MM` (Haiku 4.5, Sonnet 4.6, Sonnet 5). Ne pas les retirer : le cumul
-    // publié au hub (`syntheseCoutTotal_`) en dépend.
+    // HISTORIQUE — plus aucun appel actif n'y est rangé ; ces prix servent à chiffrer les mois DÉJÀ comptés
+    // dans `DriveAI_COUT_AAAA-MM` (Haiku 4.5/5.5, Sonnet 4.6/5/5.5). Ne pas les retirer : le cumul
+    // publié au hub (`syntheseCoutTotal_`) et le mois en cours en dépendent.
+    haiku55_in: 0.1, haiku55_out: 0.5, haiku55_cw: 0.125, haiku55_cr: 0.01,
+    sonnet55_in: 2, sonnet55_out: 10, sonnet55_cw: 2.5, sonnet55_cr: 0.1,
     haiku_in: 1, haiku_out: 5, haiku_cw: 1.25, haiku_cr: 0.1,
     sonnet_in: 3, sonnet_out: 15, sonnet_cw: 3.75, sonnet_cr: 0.3,
     sonnet5_in: 2, sonnet5_out: 10, sonnet5_cw: 2.5, sonnet5_cr: 0.2,
@@ -341,7 +340,7 @@ var CONFIG = {
   // ADR-0075 (étape 6 de l'ADR-0074) : le tri lit le SUJET ET LE CORPS et décide « à traiter » lui-même, en UN appel.
   // Allumé en 6b (2026-11-06, verdict de l'audit sur fils réels lu sur DriveAI#890) : le drapeau `TRI_SUJET_CORPS`
   // et l'analyse d'importance séparée (`Intentions.gs`, étape `intentions`) sont retirés ; `TRI_REGLES_VERSION` = r3.
-  LLM_MAX_TOKENS_TRI: 600,                // JSON enrichi {categorie, suspect, aTraiter, resume, nouveau_libelle, echeance} — relevé 300→600 (évite max_tokens sur claude-haiku-5-5)
+  LLM_MAX_TOKENS_TRI: 600,                // JSON enrichi {categorie, suspect, aTraiter, resume, nouveau_libelle, echeance} — relevé 300→600 (évite max_tokens sur le tri)
   // ADR-0081 (vague 2) : escalade vers le modèle complexe (LLM_MODELE_FALLBACK) en cas de doute sur la catégorie.
   TRI_ESCALADE_ACTIF: true,               // active l'escalade Sonnet quand catégorie = null (hors suspect, coupée au frein)
   TRI_ESCALADE_MAX_PAR_RUN: 5,            // borne temps et coût des escalades tri par tick
