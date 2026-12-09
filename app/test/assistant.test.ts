@@ -101,6 +101,8 @@ describe('assistant.ts — validation d’actions et sécurité CSP', () => {
       <sc<script>ript>alert(2)</script>
       <a href="https://evil.example/phish" onclick="steal()" srcdoc="<p>x</p>">x</a>
       <a href="  java&#x09;script:alert(1)">y</a>
+      <a href="vbscript:msgbox(1)">vb</a>
+      <a href="#section-1">ancre</a>
       <a href="//evil.example/proto">z</a>
       <a href="data:text/html,<script>1</script>">d</a>
       <img src="https://evil.example/px.png" onload="x()">
@@ -119,8 +121,9 @@ describe('assistant.ts — validation d’actions et sécurité CSP', () => {
     expect(doc).not.toMatch(/\bonclick\b|\bonload\b|\bsrcdoc\b/i);
     expect(doc).not.toContain('default-src *');
     expect(doc).not.toMatch(/https?:\/\//i);
-    expect(doc).not.toMatch(/javascript\s*:/i);
+    expect(doc).not.toMatch(/javascript\s*:|vbscript\s*:/i);
     expect(doc).not.toContain('data:text/html');
+    expect(doc).toContain('href="#section-1"');
     expect(doc).toContain('data:image/png;base64,AAAA');
     expect(doc).toContain('Contenu sûr');
 

@@ -313,10 +313,7 @@ function normaliserSansControle(texte: string): string {
 
 function cssEstSur(css: string): boolean {
   const low = normaliserSansControle(css);
-  return !low.includes('http://')
-    && !low.includes('https://')
-    && !low.includes('//')
-    && !low.includes('javascript:')
+  return !low.includes('url(')
     && !low.includes('expression(')
     && !low.includes('@import');
 }
@@ -351,14 +348,12 @@ function assainirHtmlMiniApp(html: string): string {
         continue;
       }
       if (attrNom === 'src' || attrNom === 'href' || attrNom === 'action' || attrNom === 'formaction' || attrNom === 'xlink:href') {
-        const val = normaliserSansControle(attr.value);
-        const interdit =
-          val.startsWith('http://')
-          || val.startsWith('https://')
-          || val.startsWith('//')
-          || val.startsWith('javascript:')
-          || (val.startsWith('data:') && !val.startsWith('data:image/'));
-        if (interdit) el.removeAttribute(attr.name);
+        const valBrut = normaliserSansControle(attr.value);
+        const estAncre = valBrut.startsWith('#') && !valBrut.includes(':');
+        const estImageData =
+          attrNom === 'src'
+          && /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i.test(attr.value.trim());
+        if (!estAncre && !estImageData) el.removeAttribute(attr.name);
       }
     }
   }
