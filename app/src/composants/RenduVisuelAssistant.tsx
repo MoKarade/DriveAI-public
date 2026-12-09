@@ -1,17 +1,19 @@
 /**
- * RenduVisuelAssistant.tsx — rendu graphique natif (SVG, dashboard, tableau, mini-app sandboxée)
- * 100 % piloté par les variables CSS du thème (zéro couleur `#hex` ou `rgb()`).
+ * RenduVisuelAssistant.tsx — rendu graphique natif (SVG, dashboard, tableau, widgets interactifs
+ * et mini-app HTML sandboxée sans script ni accès réseau). 100 % variables CSS (zéro `#hex`).
  */
 
 import { useState } from 'react';
 import {
   construireSrcDocMiniApp,
+  type DonneesWidgetMiniApp,
   type SerieGraphique,
   type TonVisuel,
   type VarianteGraphique,
   type VisuelAssistant,
   type VisuelDashboard,
   type VisuelGraphique,
+  type VisuelMiniApp,
   type VisuelTableau,
 } from '../assistant';
 import { t, type Langue } from '../i18n';
@@ -129,8 +131,6 @@ function GraphiqueSvg({
   }
 
   if (variante === 'ligne') {
-    const largeur = 420;
-    const hauteur = 180;
     const pasX = propres.length > 1 ? 340 / (propres.length - 1) : 0;
     const pts = propres.map((s, idx) => {
       const x = propres.length > 1 ? Math.round(40 + idx * pasX) : 210;
@@ -140,7 +140,7 @@ function GraphiqueSvg({
     const polyPts = pts.map((p) => `${p.x},${p.y}`).join(' ');
     const airePts = pts.length > 0 ? `${pts[0]!.x},135 ${polyPts} ${pts[pts.length - 1]!.x},135` : '';
     return (
-      <svg className="assistant-svg" viewBox={`0 0 ${largeur} ${hauteur}`} role="img" aria-label={titre}>
+      <svg className="assistant-svg" viewBox="0 0 420 180" role="img" aria-label={titre}>
         <line x1="32" y1="135" x2="395" y2="135" stroke="var(--bordure)" strokeWidth="1" />
         {airePts && <polygon points={airePts} fill="var(--accent)" fillOpacity="0.16" />}
         {pts.length > 1 && <polyline fill="none" stroke="var(--accent)" strokeWidth="2.5" points={polyPts} />}
@@ -155,13 +155,10 @@ function GraphiqueSvg({
     );
   }
 
-  // Variante par défaut : barres verticales
-  const largeur = 420;
-  const hauteur = 190;
   const colW = Math.floor(360 / Math.max(1, propres.length));
   const barreW = Math.min(38, Math.max(14, colW - 12));
   return (
-    <svg className="assistant-svg" viewBox={`0 0 ${largeur} ${hauteur}`} role="img" aria-label={titre}>
+    <svg className="assistant-svg" viewBox="0 0 420 190" role="img" aria-label={titre}>
       <line x1="24" y1="140" x2="396" y2="140" stroke="var(--bordure)" strokeWidth="1" />
       {propres.map((s, idx) => {
         const h = Math.max(2, Math.round((s.valeur / maxVal) * 105));
@@ -263,15 +260,192 @@ function RenduGraphique({ visuel }: { visuel: VisuelGraphique }) {
   );
 }
 
-export function RenduVisuelAssistant({ visuel, langue }: { visuel: VisuelAssistant; langue: Langue }) {
-  const [agrandi, setAgrandir] = useState(false);
+function WidgetBudget({
+  data,
+  langue,
+}: {
+  data: NonNullable<DonneesWidgetMiniApp['budget']>;
+  langue: Langue;
+}) {
+  const [tick, setTick] = useState(Math.min(60, Math.max(5, data.tickMin || 5)));
+  const [questionsJour, setQuestionsJour] = useState(6);
+  const [campagnes, setCampagnes] = useState(true);
 
-  if (visuel.type === 'graphique') return <RenduGraphique visuel={visuel} />;
-  if (visuel.type === 'tableau') return <RenduTableau visuel={visuel} />;
-  if (visuel.type === 'dashboard') return <RenduDashboard visuel={visuel} />;
+  const facteur = Math.max(0.25, (data.tickMin || 5) / tick) * (campagnes ? 1 : 0.45);
+  const projection = Math.max(0, data.coutActuel * facteur + questionsJour * 30 * 0.004);
+  const marge = data.plafond - projection;
+  const pct = Math.min(100, Math.round((projection / Math.max(1, data.plafond)) * 100));
 
   return (
-    <section className="assistant-visuel carte" aria-label={visuel.titre}>
+    <div className="assistant-widget">
+      <div className="assistant-kpis">
+        <div className="assistant-kpi">
+          <small>{langue === 'fr' ? 'Coût relevé' : 'Recorded cost'}</small>
+          <b>{data.coutActuel.toFixed(2)} $</b>
+        </div>
+        <div className={`assistant-kpi ${pct >= 100 ? 'ton-crit' : pct >= 80 ? 'ton-attn' : 'ton-ok'}`}>
+          <small>{langue === 'fr' ? 'Projection mois' : 'Monthly projection'}</small>
+          <b>{projection.toFixed(2)} $ / {data.plafond} $</b>
+          <span>{pct} %</span>
+        </div>
+        <div className="assistant-kpi">
+          <small>{langue === 'fr' ? 'Marge restante' : 'Remaining margin'}</small>
+          <b>{marge >= 0 ? '+' : ''}{marge.toFixed(2)} $</b>
+        </div>
+      </div>
+      <div className="jauge" aria-hidden="true">
+        <i className={pct >= 100 ? 'crit' : pct >= 80 ? 'pleine' : 'ok'} style={{ width: `${pct}%` }} />
+      </div>
+      <div className="assistant-widget-controles">
+        <label className="assistant-widget-champ">
+          <span>{langue === 'fr' ? `Intervalle moteur : ${tick} min` : `Engine interval: ${tick} min`}</span>
+          <input
+            type="range"
+            min={5}
+            max={60}
+            step={5}
+            value={tick}
+            aria-label={langue === 'fr' ? 'Intervalle moteur (min)' : 'Engine interval (min)'}
+            onChange={(e) => setTick(Number(e.target.value))}
+          />
+        </label>
+        <label className="assistant-widget-champ">
+          <span>{langue === 'fr' ? `Questions IA / jour : ${questionsJour}` : `AI questions / day: ${questionsJour}`}</span>
+          <input
+            type="range"
+            min={0}
+            max={40}
+            step={2}
+            value={questionsJour}
+            aria-label={langue === 'fr' ? 'Questions IA / jour' : 'AI questions / day'}
+            onChange={(e) => setQuestionsJour(Number(e.target.value))}
+          />
+        </label>
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={campagnes}
+          className="copilote-check-item"
+          onClick={() => setCampagnes((c) => !c)}
+        >
+          <span className={'copilote-case' + (campagnes ? ' coche' : '')}>{campagnes ? '✓' : ''}</span>
+          <span className="copilote-check-lib">
+            {langue === 'fr' ? 'Inclure les campagnes de fond' : 'Include background campaigns'}
+          </span>
+        </button>
+      </div>
+      {data.postes.length > 0 && (
+        <TableauResponsive
+          colonnes={langue === 'fr' ? ['Poste', 'Appels', 'Coût'] : ['Operation', 'Calls', 'Cost']}
+          lignes={data.postes.map((p) => [p.poste, String(p.appels), `${p.cout.toFixed(2)} $`])}
+        />
+      )}
+    </div>
+  );
+}
+
+function WidgetSignaux({
+  items,
+  langue,
+}: {
+  items: NonNullable<DonneesWidgetMiniApp['signaux']>;
+  langue: Langue;
+}) {
+  const [cat, setCat] = useState<'tous' | 'expiration' | 'facture' | 'argent'>('tous');
+  const [filtre, setFiltre] = useState('');
+  const q = filtre.trim().toLowerCase();
+  const filtres = items.filter((x) => {
+    if (cat !== 'tous' && x.type !== cat) return false;
+    return !q || `${x.titre} ${x.domaine}`.toLowerCase().includes(q);
+  });
+  const total = filtres.reduce((acc, x) => acc + x.montant, 0);
+  const cats: Array<{ id: 'tous' | 'expiration' | 'facture' | 'argent'; label: string }> = langue === 'fr'
+    ? [
+        { id: 'tous', label: 'Tous' },
+        { id: 'expiration', label: 'Expirations' },
+        { id: 'facture', label: 'Factures' },
+        { id: 'argent', label: 'À réclamer' },
+      ]
+    : [
+        { id: 'tous', label: 'All' },
+        { id: 'expiration', label: 'Expirations' },
+        { id: 'facture', label: 'Bills' },
+        { id: 'argent', label: 'To claim' },
+      ];
+
+  return (
+    <div className="assistant-widget">
+      <div className="gf-chips">
+        {cats.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className={'gf-chip' + (cat === c.id ? ' actif' : '')}
+            aria-pressed={cat === c.id}
+            onClick={() => setCat(c.id)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+      <input
+        type="search"
+        className="assistant-widget-filtre"
+        value={filtre}
+        onChange={(e) => setFiltre(e.target.value)}
+        placeholder={langue === 'fr' ? 'Filtrer les signaux…' : 'Filter signals…'}
+        aria-label={langue === 'fr' ? 'Filtrer les signaux' : 'Filter signals'}
+      />
+      <p className="explication">
+        <b>{langue === 'fr' ? 'Total affiché :' : 'Shown total:'}</b> {total.toFixed(2)} CAD
+      </p>
+      <TableauResponsive
+        colonnes={langue === 'fr' ? ['Élément', 'Catégorie', 'Montant'] : ['Item', 'Category', 'Amount']}
+        lignes={filtres.map((x) => [x.titre, x.type, x.montant > 0 ? `${x.montant.toFixed(2)} ${x.devise}` : '—'])}
+      />
+    </div>
+  );
+}
+
+function WidgetDomaines({
+  domaines,
+  langue,
+}: {
+  domaines: NonNullable<DonneesWidgetMiniApp['domaines']>;
+  langue: Langue;
+}) {
+  const [filtre, setFiltre] = useState('');
+  const q = filtre.trim().toLowerCase();
+  const visibles = domaines.filter((d) => !q || d.domaine.toLowerCase().includes(q));
+  return (
+    <div className="assistant-widget">
+      <input
+        type="search"
+        className="assistant-widget-filtre"
+        value={filtre}
+        onChange={(e) => setFiltre(e.target.value)}
+        placeholder={langue === 'fr' ? 'Filtrer un domaine…' : 'Filter domain…'}
+        aria-label={langue === 'fr' ? 'Filtrer un domaine' : 'Filter domain'}
+      />
+      <TableauResponsive
+        colonnes={langue === 'fr' ? ['Domaine', 'Documents'] : ['Domain', 'Documents']}
+        lignes={visibles.map((d) => [d.domaine, String(d.total)])}
+      />
+    </div>
+  );
+}
+
+function RenduMiniApp({ visuel, langue }: { visuel: VisuelMiniApp; langue: Langue }) {
+  const [agrandi, setAgrandir] = useState(false);
+  const w = visuel.donneesWidget;
+  const estWidget = Boolean(
+    (visuel.widget === 'budget' && w?.budget)
+    || (visuel.widget === 'signaux' && w?.signaux)
+    || (visuel.widget === 'domaines' && w?.domaines),
+  );
+
+  return (
+    <section className={'assistant-visuel carte' + (agrandi ? ' agrandi' : '')} aria-label={visuel.titre}>
       <div className="assistant-miniapp-tete">
         <div>
           <h3>{visuel.titre}</h3>
@@ -286,13 +460,28 @@ export function RenduVisuelAssistant({ visuel, langue }: { visuel: VisuelAssista
           {t(agrandi ? 'assistantMiniAppReduire' : 'assistantMiniAppAgrandir', langue)}
         </button>
       </div>
-      <iframe
-        className={'assistant-miniapp-frame' + (agrandi ? ' agrandi' : '')}
-        title={visuel.titre}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        srcDoc={construireSrcDocMiniApp(visuel.html, visuel.titre, langue)}
-      />
+      {estWidget ? (
+        <>
+          {visuel.widget === 'budget' && w?.budget && <WidgetBudget data={w.budget} langue={langue} />}
+          {visuel.widget === 'signaux' && w?.signaux && <WidgetSignaux items={w.signaux} langue={langue} />}
+          {visuel.widget === 'domaines' && w?.domaines && <WidgetDomaines domaines={w.domaines} langue={langue} />}
+        </>
+      ) : (
+        <iframe
+          className={'assistant-miniapp-frame' + (agrandi ? ' agrandi' : '')}
+          title={visuel.titre}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={construireSrcDocMiniApp(visuel.html, visuel.titre, langue)}
+        />
+      )}
     </section>
   );
+}
+
+export function RenduVisuelAssistant({ visuel, langue }: { visuel: VisuelAssistant; langue: Langue }) {
+  if (visuel.type === 'graphique') return <RenduGraphique visuel={visuel} />;
+  if (visuel.type === 'tableau') return <RenduTableau visuel={visuel} />;
+  if (visuel.type === 'dashboard') return <RenduDashboard visuel={visuel} />;
+  return <RenduMiniApp visuel={visuel} langue={langue} />;
 }

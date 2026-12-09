@@ -269,11 +269,14 @@ describe('google.ts — lirePlagesEnLot (values:batchGet) & poserQuestionCopilot
   });
 });
 
-describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement en 2 vagues', () => {
-  it('publie immédiatement après Vague 1, fusionne Vague 2 et écrit le snapshot sans jeton OAuth', async () => {
+describe('etatGlobal.tsx — cache non nominatif (ADR-0007) et chargement en 2 vagues', () => {
+  it('publie immédiatement après Vague 1, fusionne Vague 2 et ne stocke AUCUN nom de fichier/onglet nominatif en sessionStorage', async () => {
     const pVague1 = creerPromesseControlee<Response>();
     const pVague2 = creerPromesseControlee<Response>();
     const urlsAppelees: string[] = [];
+
+    // Ancienne clé héritée : doit être purgée pour éviter toute fuite ADR-0007.
+    sessionStorage.setItem('driveai.etatSnapshot.v1', '{"legacy":true}');
 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       urlsAppelees.push(url);
@@ -303,13 +306,14 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
       return createElement('div', { 'data-testid': 'sonde' }, dernierEtat.donnees ? 'charge' : 'vide');
     }
 
-    render(createElement(FournisseurEtat, null, createElement(Sonde)));
+    const rendu = render(createElement(FournisseurEtat, null, createElement(Sonde)));
 
     // Les deux vagues batchGet sont parties.
     await waitFor(() => {
       expect(urlsAppelees.filter((u) => u.includes('values:batchGet'))).toHaveLength(2);
     });
     expect(dernierEtat!.donnees).toBeNull();
+    expect(sessionStorage.getItem('driveai.etatSnapshot.v1')).toBeNull();
 
     // Résolution de Vague 1 seule : donnees publié immédiatement avant Vague 2 !
     await act(async () => {
@@ -319,14 +323,14 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
           valueRanges: [
             { values: [['Dernier passage OK : 2026-07-06 14:12']] }, // Santé
             { values: [['TICK_MINUTES', '5']] }, // Réglages
-            { values: [] }, // Télémétrie
+            { values: [['llm_cout_mois', '16.42', '$', '']] }, // Télémétrie
             { values: [['TOTAL', '10', '2.5', '100 %']] }, // Coûts
-            { values: [] }, // Copilote
-            { values: [] }, // Signaux
-            { values: [] }, // Entités
-            { values: [] }, // Actions
-            { values: [] }, // Liens
-            { values: [] }, // Réorg
+            { values: [['cop-1', '2026-07-06', 'carte', 'cascade', '02 · Finances', '02 · Finances', 'Facture Hydro-Québec', '{}', 'proposé', '1']] }, // Copilote
+            { values: [['f-009', 'Reçu clinique', 'Clinique Exemple', '05 · Santé', '05 · Santé/Reçus', '2026-07-01', '', '125', 'CAD', '', '', 'a-reclamer']] }, // Signaux
+            { values: [['Hydro-Québec', '02 · Finances', '', 'Compte', 'validée', '', '2026-07-05', '', '4']] }, // Entités
+            { values: [['act-1', '2026-07-06', 'drive-deplacer', 'f-1', '{}', '{}', 'appliqué', 'Relevé_Bellerives']] }, // Actions
+            { values: [['2026-07-06', 'fil-1', 'msg-1', 'facture@exemple.test', '02 · Finances', '02 · Finances', 'f-1', '2026-06-28_Relevé_Bellerives.pdf']] }, // Liens
+            { values: [['r1', 'action', 'd-1', '02 · Finances/Relevé_Bellerives', '02 · Finances/Archives', 'proposé', '', '2026-07-06']] }, // Réorg
           ],
         },
       }));
@@ -340,14 +344,14 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
     expect(dernierEtat!.donnees!.index).toEqual([]);
     expect(dernierEtat!.chargementComplet).toBe(false);
 
-    // Résolution de Vague 2 : fusion complète + snapshot sessionStorage propre.
+    // Résolution de Vague 2 : fusion complète + snapshot strictement non nominatif.
     await act(async () => {
       pVague2.resoudre(creerReponse({
         status: 200,
         corps: {
           valueRanges: [
-            { values: [['drive|f-1', '2026-07-06T14:00:00', 'Doc.pdf', '02 · Finances', '02 · Finances', 'classé', 'abc', '0.95']] },
-            { values: [['2026-07-06T14:01:00', 'INFO', 'Pipeline', 'OK']] },
+            { values: [['drive|f-002', '2026-07-06T14:00:00', '2026-06-28_Relevé_Bellerives.pdf', '02 · Finances', '02 · Finances', 'classé', 'abc', '0.95']] },
+            { values: [['2026-07-06T14:01:00', 'INFO', 'Pipeline', 'Hydro-Québec classé']] },
           ],
         },
       }));
@@ -360,27 +364,50 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
     expect(dernierEtat!.donnees!.journalBrut).toHaveLength(1);
     expect(dernierEtat!.synchroA).toBeInstanceOf(Date);
 
-    const snap = sessionStorage.getItem('driveai.etatSnapshot.v1') ?? '';
+    // ADR-0007 : sessionStorage ne contient QUE santeBrut, reglagesBrut, telemetrieBrut, coutsBrut.
+    const snap = sessionStorage.getItem('driveai.santeRapide.v1') ?? '';
     expect(snap.length).toBeGreaterThan(10);
     expect(snap.length).toBeLessThan(1_500_000);
-    expect(snap).not.toContain('jeton-secret-a-ne-pas-cacher');
+    const parsed = JSON.parse(snap) as Record<string, unknown>;
+    expect(Object.keys(parsed).sort()).toEqual(['coutsBrut', 'reglagesBrut', 'santeBrut', 'sauvegardeA', 'telemetrieBrut', 'v']);
+    expect(snap).not.toMatch(/Relevé_Bellerives|Hydro-Québec|Clinique Exemple|facture@exemple\.test|jeton-secret-a-ne-pas-cacher/i);
+    const toutSession = JSON.stringify(sessionStorage);
+    expect(toutSession).not.toMatch(/Relevé_Bellerives|Hydro-Québec|Clinique Exemple|facture@exemple\.test/i);
+    expect(sessionStorage.getItem('driveai.etatSnapshot.v1')).toBeNull();
+
+    // Un remontage dans la même session utilise le cache mémoire complet, puis driveai:deconnexion le purge.
+    rendu.unmount();
+    let etatRemonte: ReturnType<typeof useEtatGlobal> | null = null;
+    function SondeRemonte() {
+      etatRemonte = useEtatGlobal();
+      return createElement('div', null, etatRemonte.donnees?.index[0]?.fichier ?? '');
+    }
+    const r2 = render(createElement(FournisseurEtat, null, createElement(SondeRemonte)));
+    expect(etatRemonte!.donnees?.index[0]?.fichier).toBe('2026-06-28_Relevé_Bellerives.pdf');
+    r2.unmount();
+
+    window.dispatchEvent(new Event('driveai:deconnexion'));
+    let etatApresDeconnexion: ReturnType<typeof useEtatGlobal> | null = null;
+    function SondeApres() {
+      etatApresDeconnexion = useEtatGlobal();
+      return createElement('div', null, etatApresDeconnexion.donnees?.index[0]?.fichier ?? 'aucun');
+    }
+    render(createElement(FournisseurEtat, null, createElement(SondeApres)));
+    // Plus d'Index en mémoire : seul le snapshot technique santeRapide (index: []) reste hydratable.
+    expect(etatApresDeconnexion!.donnees?.index).toEqual([]);
   });
 
-  it('hydrate instantanément depuis driveai.etatSnapshot.v1 et ignore un snapshot corrompu', async () => {
-    // 1. Snapshot valide en sessionStorage : affichage t=0 avant même la fin de Vague 1.
+  it('hydrate instantanément depuis driveai.santeRapide.v1 et ignore un snapshot corrompu', async () => {
+    // 1. Snapshot technique valide en sessionStorage : affichage t=0 avant même la fin de Vague 1.
     sessionStorage.setItem(
-      'driveai.etatSnapshot.v1',
+      'driveai.santeRapide.v1',
       JSON.stringify({
         v: 1,
         sauvegardeA: '2026-07-06T14:12:00.000Z',
-        donnees: {
-          index: [{ cle: 'drive|snap', traiteLe: '2026-07-06', fichier: 'Snap.pdf', domaine: '02 · Finances', chemin: '02 · Finances', statut: 'classé', confiance: '0.9' }],
-          santeBrut: [['Dernier passage OK : 2026-07-06 14:12']],
-          journalBrut: [['2026-07-06T14:12:00', 'INFO', 'Test', 'Snapshot']],
-          reglagesBrut: [['TICK_MINUTES', '5']],
-          telemetrieBrut: [],
-          coutsBrut: [],
-        },
+        santeBrut: [['Dernier passage OK : 2026-07-06 14:12']],
+        reglagesBrut: [['TICK_MINUTES', '5']],
+        telemetrieBrut: [['llm_cout_mois', '10.00', '$', '']],
+        coutsBrut: [['TOTAL', '10', '10.00', '100 %']],
       }),
     );
 
@@ -400,18 +427,19 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
     let capture: ReturnType<typeof useEtatGlobal> | null = null;
     function Sonde() {
       capture = useEtatGlobal();
-      return createElement('div', null, capture.donnees?.index[0]?.fichier ?? 'vide');
+      return createElement('div', null, capture.donnees?.santeBrut[0]?.[0] ?? 'vide');
     }
     render(createElement(FournisseurEtat, null, createElement(Sonde)));
 
     expect(capture!.donnees).not.toBeNull();
-    expect(capture!.donnees!.index[0].fichier).toBe('Snap.pdf');
+    expect(capture!.donnees!.santeBrut[0][0]).toBe('Dernier passage OK : 2026-07-06 14:12');
+    expect(capture!.donnees!.index).toEqual([]);
     expect(capture!.synchroA?.toISOString()).toBe('2026-07-06T14:12:00.000Z');
     cleanup();
 
     // 2. Snapshot corrompu ou mauvaise version en sessionStorage → ignoré gracieusement (donnees = null).
     vi.resetModules();
-    sessionStorage.setItem('driveai.etatSnapshot.v1', JSON.stringify({ v: 2, donnees: {} }));
+    sessionStorage.setItem('driveai.santeRapide.v1', JSON.stringify({ v: 2, santeBrut: [] }));
     const modVersion = await import('../src/etatGlobal');
     let captureVersion: ReturnType<typeof modVersion.useEtatGlobal> | null = null;
     function SondeVersion() {
@@ -423,7 +451,7 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
     cleanup();
 
     vi.resetModules();
-    sessionStorage.setItem('driveai.etatSnapshot.v1', '{corrompu');
+    sessionStorage.setItem('driveai.santeRapide.v1', '{corrompu');
     const mod2 = await import('../src/etatGlobal');
     let capture2: ReturnType<typeof mod2.useEtatGlobal> | null = null;
     function Sonde2() {
@@ -436,8 +464,7 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
 
   it('gère le repli HTTP 400 Vague 1 (onglet optionnel absent) et borne le snapshot à 1,5 Mo', async () => {
     const grosTexte = 'x'.repeat(2000);
-    const journalEnorme = Array.from({ length: 900 }, (_, i) => ['2026-07-06', 'INFO', 'Src', `${i}-${grosTexte}`]);
-    let indexEnorme: string[][] = [];
+    let santeEnorme = [['Dernier passage OK : 2026-07-06 14:12']];
 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/api/config') return creerReponse({ status: 200, corps: { spreadsheetId: 's-400', webappUrl: '', webappSecret: '' } });
@@ -446,18 +473,13 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
         if (url.includes(encodeURIComponent("'Index'!A2:H"))) {
           return creerReponse({
             status: 200,
-            corps: {
-              valueRanges: [
-                { values: indexEnorme },
-                { values: journalEnorme },
-              ],
-            },
+            corps: { valueRanges: [{ values: [] }, { values: [] }] },
           });
         }
         return creerReponse({ status: 400, corps: 'Unable to parse range: Signaux!A2:L' });
       }
       if (url.includes(encodeURIComponent('Santé!A2:A'))) {
-        return creerReponse({ status: 200, corps: { values: [['Dernier passage OK : 2026-07-06 14:12']] } });
+        return creerReponse({ status: 200, corps: { values: santeEnorme } });
       }
       return creerReponse({ status: 400, corps: 'absent' });
     }));
@@ -478,17 +500,16 @@ describe('etatGlobal.tsx — hydratation snapshot sessionStorage et chargement e
     await waitFor(() => expect(etat!.chargementComplet).toBe(true));
     expect(etat!.donnees!.santeBrut).toEqual([['Dernier passage OK : 2026-07-06 14:12']]);
     expect(etat!.donnees!.signauxBrut).toEqual([]);
-    // Journal > 1,5 Mo a été tronqué à 250 lignes dans le snapshot.
-    const snap = sessionStorage.getItem('driveai.etatSnapshot.v1') ?? '';
+    const snap = sessionStorage.getItem('driveai.santeRapide.v1') ?? '';
     expect(snap.length).toBeGreaterThan(0);
     expect(snap.length).toBeLessThanOrEqual(1_500_000);
 
-    // Si même après réduction du journal la taille dépasse 1,5 Mo, le snapshot est retiré sans erreur.
-    indexEnorme = Array.from({ length: 850 }, (_, i) => [`drive|f-${i}`, '2026-07-06', `Doc_${grosTexte}`, '02 · Finances', '02 · Finances', 'classé', 'abc', '0.9']);
+    // Si le snapshot technique dépasse 1,5 Mo, il est retiré sans erreur.
+    santeEnorme = Array.from({ length: 850 }, (_, i) => [`Ligne-${i}-${grosTexte}`]);
     await act(async () => {
       await etat!.rafraichir(true);
     });
-    expect(sessionStorage.getItem('driveai.etatSnapshot.v1')).toBeNull();
+    expect(sessionStorage.getItem('driveai.santeRapide.v1')).toBeNull();
   });
 });
 
@@ -500,18 +521,14 @@ describe('App.tsx — démarrage instantané si session + config en sessionStora
       JSON.stringify({ spreadsheetId: 'feuille-f5', webappUrl: '' }),
     );
     sessionStorage.setItem(
-      'driveai.etatSnapshot.v1',
+      'driveai.santeRapide.v1',
       JSON.stringify({
         v: 1,
         sauvegardeA: '2026-07-06T14:12:00.000Z',
-        donnees: {
-          index: [],
-          santeBrut: [['Dernier passage OK : 2026-07-06 14:12']],
-          journalBrut: [],
-          reglagesBrut: [['TICK_MINUTES', '5']],
-          telemetrieBrut: [],
-          coutsBrut: [],
-        },
+        santeBrut: [['Dernier passage OK : 2026-07-06 14:12']],
+        reglagesBrut: [['TICK_MINUTES', '5']],
+        telemetrieBrut: [],
+        coutsBrut: [],
       }),
     );
 
@@ -541,6 +558,7 @@ describe('App.tsx — démarrage instantané si session + config en sessionStora
     });
     expect(sessionStorage.getItem('driveai.jeton')).toBeNull();
     expect(sessionStorage.getItem('driveai.config.v1')).toBeNull();
+    expect(sessionStorage.getItem('driveai.santeRapide.v1')).toBeNull();
     expect(sessionStorage.getItem('driveai.etatSnapshot.v1')).toBeNull();
   });
 });

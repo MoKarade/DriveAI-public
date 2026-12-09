@@ -49,6 +49,7 @@ function effacerCachesSessionApp(): void {
   try {
     if (typeof sessionStorage !== 'undefined') {
       sessionStorage.removeItem('driveai.config.v1');
+      sessionStorage.removeItem('driveai.santeRapide.v1');
       sessionStorage.removeItem('driveai.etatSnapshot.v1');
     }
   } catch { /* stockage indisponible */ }

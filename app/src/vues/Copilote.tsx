@@ -498,7 +498,7 @@ export function Copilote({ langue, onAller }: { langue: Langue; onAller: (s: Sec
       )}
 
       {panneau === null && (
-        <section className="assistant-espace" aria-label={t('copilote', langue)}>
+        <section className="carte assistant-espace" aria-label={t('copilote', langue)}>
           {messages.length === 0 && <p className="explication assistant-intro">{t('assistantIntro', langue)}</p>}
 
           <div className="puces-actions assistant-suggestions">

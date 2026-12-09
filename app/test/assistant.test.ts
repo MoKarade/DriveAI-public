@@ -90,28 +90,28 @@ describe('assistant.ts — validation d’actions et sécurité CSP', () => {
     expect(validerActionAssistant({ type: 'creer-pack', libelle: 'Pack Anna', params: { pack: 'anna', fileIds: ['f1'] } })).toBe(false);
   });
 
-  it('construireSrcDocMiniApp injecte la CSP stricte et neutralise base, URLs externes, javascript: et fetch', () => {
+  it('construireSrcDocMiniApp injecte la CSP stricte sans script et neutralise script, on*, base, URLs externes et javascript:', () => {
     const brut = `
       <base href="https://evil.example/">
       <meta http-equiv="Content-Security-Policy" content="default-src *">
       <script src="https://cdn.example/evil.js"></script>
-      <a href="https://evil.example/phish">x</a>
+      <script>alert(1);</script>
+      <a href="https://evil.example/phish" onclick="steal()">x</a>
       <a href="javascript:alert(1)">y</a>
-      <img src=https://evil.example/px.png>
+      <img src=https://evil.example/px.png onerror="x()">
       <div style="background:url('https://evil.example/bg.png')">ok</div>
-      <script>fetch('https://evil.example'); var c = document.cookie;</script>
       <p>Contenu sûr</p>
     `;
     const doc = construireSrcDocMiniApp(brut, 'Test <MiniApp>', 'fr');
     expect(doc).toContain('<!doctype html><html lang="fr">');
-    expect(doc).toContain('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data:;" />');
+    expect(doc).toContain('<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;" />');
     expect(doc).toContain('<title>Test &lt;MiniApp&gt;</title>');
     expect(doc).not.toContain('<base');
+    expect(doc).not.toContain('<script');
+    expect(doc).not.toMatch(/\bonclick\b|\bonerror\b/i);
     expect(doc).not.toContain('default-src *');
     expect(doc).not.toMatch(/https?:\/\//i);
     expect(doc).not.toMatch(/javascript\s*:/i);
-    expect(doc).not.toMatch(/\bfetch\s*\(/i);
-    expect(doc).not.toContain('document.cookie');
     expect(doc).toContain('Contenu sûr');
   });
 });
@@ -394,25 +394,57 @@ describe('RenduVisuelAssistant.tsx — rendu DOM, SVG, dashboard, tableau et min
       unmount();
     }
 
-    // Mini-app sandboxée + bouton Agrandir / Réduire + cas limites (anneau vide, ligne 1 pt, mini-app sans description)
+    // Mini-app HTML libre sandbox="" sans script + bouton Agrandir / Réduire + widgets interactifs (budget, signaux, domaines)
     const { rerender, container } = render(
       createElement(RenduVisuelAssistant, {
-        visuel: { type: 'mini-app', titre: 'Simu Budget', description: 'Test CSP', html: '<p>Live</p>' },
+        visuel: { type: 'mini-app', titre: 'HTML Libre', description: 'Test CSP', html: '<p>Live</p><script>bad()</script>' },
         langue: 'fr',
       }),
     );
     const iframe = container.querySelector('iframe')!;
     expect(iframe).toBeTruthy();
-    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(iframe.getAttribute('sandbox')).toBe('');
     expect(iframe.getAttribute('sandbox')).not.toContain('allow-same-origin');
     expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer');
-    expect(iframe.getAttribute('srcdoc')).toContain("default-src 'none'");
+    expect(iframe.getAttribute('srcdoc')).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src data:;");
+    expect(iframe.getAttribute('srcdoc')).not.toContain('<script');
 
     const btnAgrandir = screen.getByRole('button', { name: 'Agrandir' });
     expect(btnAgrandir.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(btnAgrandir);
     expect(screen.getByRole('button', { name: 'Réduire' }).getAttribute('aria-expanded')).toBe('true');
     expect(iframe.className).toContain('agrandi');
+
+    const d = donneesTest();
+    const wBudget = genererMiniAppLocale('budget', d, 'fr');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wBudget, langue: 'fr' }));
+    expect(screen.getByText('Projection mois')).toBeDefined();
+    fireEvent.change(screen.getByLabelText('Intervalle moteur (min)'), { target: { value: '15' } });
+    fireEvent.change(screen.getByLabelText('Questions IA / jour'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Inclure les campagnes de fond/ }));
+
+    const wBudgetEn = genererMiniAppLocale('budget', d, 'en');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wBudgetEn, langue: 'en' }));
+    expect(screen.getByText('Monthly projection')).toBeDefined();
+
+    const wSignaux = genererMiniAppLocale('signaux', d, 'fr');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wSignaux, langue: 'fr' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Factures' }));
+    fireEvent.change(screen.getByLabelText('Filtrer les signaux'), { target: { value: 'Cablonet' } });
+    expect(screen.getByText('Hausse Cablonet')).toBeDefined();
+
+    const wSignauxEn = genererMiniAppLocale('signaux', d, 'en');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wSignauxEn, langue: 'en' }));
+    expect(screen.getByText('Shown total:')).toBeDefined();
+
+    const wDomaines = genererMiniAppLocale('domaines', d, 'fr');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wDomaines, langue: 'fr' }));
+    fireEvent.change(screen.getByLabelText('Filtrer un domaine'), { target: { value: 'Finances' } });
+    expect(screen.getByText('02 · Finances')).toBeDefined();
+
+    const wDomainesEn = genererMiniAppLocale('domaines', d, 'en');
+    rerender(createElement(RenduVisuelAssistant, { visuel: wDomainesEn, langue: 'en' }));
+    expect(screen.getByLabelText('Filter domain')).toBeDefined();
 
     rerender(
       createElement(RenduVisuelAssistant, {

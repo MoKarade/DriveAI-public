@@ -86,11 +86,32 @@ export interface VisuelTableau {
   lignes: string[][];
 }
 
+export interface DonneesWidgetMiniApp {
+  budget?: {
+    coutActuel: number;
+    appelsActuels: number;
+    tickMin: number;
+    plafond: number;
+    postes: Array<{ poste: string; appels: number; cout: number }>;
+  };
+  signaux?: Array<{
+    type: 'expiration' | 'facture' | 'argent';
+    titre: string;
+    domaine: string;
+    montant: number;
+    devise: string;
+    echeance: string;
+  }>;
+  domaines?: Array<{ domaine: string; total: number }>;
+}
+
 export interface VisuelMiniApp {
   type: 'mini-app';
   titre: string;
   description?: string;
   html: string;
+  widget?: 'budget' | 'signaux' | 'domaines';
+  donneesWidget?: DonneesWidgetMiniApp;
 }
 
 export type VisuelAssistant =
@@ -223,13 +244,6 @@ function echapperHtml(texte: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function jsonPourScript(valeur: unknown): string {
-  return JSON.stringify(valeur)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026');
-}
-
 /**
  * Valide strictement une action proposée par l'assistant ou l'IA (PURE).
  * Refuse tout type inconnu et toute mention de suppression, `04 · Immigration` ou `Anna`.
@@ -290,49 +304,41 @@ export function validerActionAssistant(action: unknown): action is ActionPropose
 }
 
 /**
- * Nettoie et enveloppe du HTML dans un document complet avec CSP stricte sans accès réseau.
+ * Nettoie et enveloppe du HTML dans un document complet avec CSP stricte sans script ni accès réseau.
  */
 export function construireSrcDocMiniApp(html: string, titre: string, langue: Langue): string {
-  const reReseau = new RegExp('\\b(fetch|XMLHttp' + 'Request|WebSocket|EventSource|importScripts|sendBeacon)\\b', 'gi');
   const propre = String(html ?? '')
     .slice(0, MINI_APP_MAX_CARS)
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<script\b[^>]*\/?>/gi, '')
     .replace(/<base\b[^>]*>/gi, '')
     .replace(/<meta\b[^>]*http-equiv[^>]*>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\b(src|href|action)\s*=\s*(["'])\s*https?:\/\/[^"']*\2/gi, '$1=$2#$2')
     .replace(/\b(src|href|action)\s*=\s*https?:\/\/[^\s>]+/gi, '$1="#"')
     .replace(/url\(\s*(['"]?)https?:\/\/[^)]*\)/gi, 'none')
     .replace(/https?:\/\//gi, 'blocked:')
-    .replace(/javascript\s*:/gi, 'blocked:')
-    .replace(reReseau, 'blocked_$1')
-    .replace(/\bdocument\s*\.\s*cookie\b/gi, '""');
+    .replace(/javascript\s*:/gi, 'blocked:');
 
   const cssBase = [
     ':root{color-scheme:light dark;font-family:system-ui,-apple-system,sans-serif;}',
     '*{box-sizing:border-box;}',
     'body{margin:0;padding:12px;background:Canvas;color:CanvasText;font-size:14px;line-height:1.45;overflow-x:hidden;}',
     '.carte{border:1px solid color-mix(in srgb,CanvasText 18%,Canvas);border-radius:10px;padding:12px;margin-bottom:10px;background:color-mix(in srgb,CanvasText 4%,Canvas);}',
-    '.grille{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:10px;}',
-    '.kpi{border:1px solid color-mix(in srgb,CanvasText 16%,Canvas);border-radius:8px;padding:8px 10px;}',
-    '.kpi small{display:block;opacity:.75;font-size:12px;}',
-    '.kpi b{font-size:17px;}',
-    'label{display:flex;flex-direction:column;gap:4px;font-size:13px;margin-bottom:8px;}',
-    'input,select,button{font:inherit;min-height:44px;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,CanvasText 24%,Canvas);background:Canvas;color:CanvasText;}',
-    'button{cursor:pointer;font-weight:600;}',
-    'button.actif{background:AccentColor;color:AccentColorText;border-color:AccentColor;}',
+    'details{border:1px solid color-mix(in srgb,CanvasText 16%,Canvas);border-radius:8px;padding:8px 10px;margin-bottom:8px;}',
+    'summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;}',
     'table{width:100%;border-collapse:collapse;font-size:13px;}',
     'th,td{text-align:left;padding:6px 8px;border-bottom:1px solid color-mix(in srgb,CanvasText 14%,Canvas);}',
-    '.barre{height:10px;border-radius:999px;background:color-mix(in srgb,CanvasText 14%,Canvas);overflow:hidden;}',
-    '.barre-rempli{height:100%;background:AccentColor;}',
-    '.filtres{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;}',
   ].join('');
 
-  return `<!doctype html><html lang="${langue}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" /><title>${echapperHtml(titre)}</title><style>${cssBase}</style></head><body>${propre}</body></html>`;
+  return `<!doctype html><html lang="${langue}"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;" /><title>${echapperHtml(titre)}</title><style>${cssBase}</style></head><body>${propre}</body></html>`;
 }
 
 export type SujetMiniApp = 'budget' | 'signaux' | 'domaines';
 
 /**
- * Génère une mini-app HTML/CSS/JS autonome sur les vraies données `DonneesAssistant`.
+ * Génère une mini-app autonome (HTML/CSS sans script + données widget structurées)
+ * sur les vraies données `DonneesAssistant`.
  */
 export function genererMiniAppLocale(
   sujet: SujetMiniApp,
@@ -350,97 +356,32 @@ export function genererMiniAppLocale(
       appels: p.appels ?? 0,
       cout: p.dollars,
     }));
-    const donneesInitiales = {
-      coutActuel,
-      appelsActuels,
-      tickMin: etat.moteur.tickMinutes,
-      plafond: BUDGET_PLAFOND_DOLLARS,
-      postes,
-    };
     const titre = langue === 'fr'
       ? 'Simulateur budget IA & consommation Gemini'
       : 'AI budget & Gemini usage simulator';
     const description = langue === 'fr'
       ? 'Simule l’impact du rythme moteur et des questions IA sur le plafond mensuel de 10 $.'
       : 'Simulate engine sweep cadence and AI question volume against the $10 monthly cap.';
-    const lib = langue === 'fr'
-      ? {
-          cout: 'Coût relevé',
-          proj: 'Projection mois',
-          marge: 'Marge restante',
-          tick: 'Intervalle moteur (min)',
-          questions: 'Questions IA / jour',
-          campagnes: 'Inclure campagnes de fond',
-          poste: 'Poste',
-          appels: 'Appels',
-          montant: 'Coût ($)',
-        }
-      : {
-          cout: 'Recorded cost',
-          proj: 'Monthly projection',
-          marge: 'Remaining margin',
-          tick: 'Engine interval (min)',
-          questions: 'AI questions / day',
-          campagnes: 'Include background campaigns',
-          poste: 'Operation',
-          appels: 'Calls',
-          montant: 'Cost ($)',
-        };
-
-    const html = `
-<div class="grille">
-  <div class="kpi"><small>${lib.cout}</small><b id="k-actuel"></b></div>
-  <div class="kpi"><small>${lib.proj}</small><b id="k-proj"></b></div>
-  <div class="kpi"><small>${lib.marge}</small><b id="k-marge"></b></div>
-</div>
-<div class="carte">
-  <div class="barre"><div id="jauge" class="barre-rempli"></div></div>
-  <p id="statut" style="margin:8px 0 10px;font-weight:600;"></p>
-  <label>${lib.tick}: <span id="v-tick"></span>
-    <input id="r-tick" type="range" min="5" max="60" step="5" value="${Math.min(60, Math.max(5, etat.moteur.tickMinutes))}" />
-  </label>
-  <label>${lib.questions}: <span id="v-q"></span>
-    <input id="r-q" type="range" min="0" max="40" step="2" value="6" />
-  </label>
-  <label style="flex-direction:row;align-items:center;gap:8px;min-height:44px;">
-    <input id="c-camp" type="checkbox" checked style="min-height:24px;width:24px;" />
-    <span>${lib.campagnes}</span>
-  </label>
-</div>
-<div class="carte">
-  <table><thead><tr><th>${lib.poste}</th><th>${lib.appels}</th><th>${lib.montant}</th></tr></thead><tbody id="tb"></tbody></table>
-</div>
-<script>
-(function(){
-  var D=${jsonPourScript(donneesInitiales)};
-  var kAct=document.getElementById('k-actuel'),kProj=document.getElementById('k-proj'),kMar=document.getElementById('k-marge');
-  var rTick=document.getElementById('r-tick'),rQ=document.getElementById('r-q'),cCamp=document.getElementById('c-camp');
-  var vTick=document.getElementById('v-tick'),vQ=document.getElementById('v-q'),jauge=document.getElementById('jauge'),st=document.getElementById('statut');
-  var tb=document.getElementById('tb');
-  D.postes.forEach(function(p){
-    var tr=document.createElement('tr');
-    var td1=document.createElement('td'); td1.textContent=p.poste;
-    var td2=document.createElement('td'); td2.textContent=String(p.appels);
-    var td3=document.createElement('td'); td3.textContent=p.cout.toFixed(2)+' $';
-    tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tb.appendChild(tr);
-  });
-  function maj(){
-    var tick=Number(rTick.value)||5, q=Number(rQ.value)||0, camp=cCamp.checked;
-    vTick.textContent=tick+' min'; vQ.textContent=String(q);
-    var facteur=Math.max(0.25,(D.tickMin||5)/tick)*(camp?1:0.45);
-    var proj=Math.max(0,D.coutActuel*facteur + q*30*0.004);
-    var marge=D.plafond-proj;
-    kAct.textContent=D.coutActuel.toFixed(2)+' $';
-    kProj.textContent=proj.toFixed(2)+' $ / '+D.plafond+' $';
-    kMar.textContent=(marge>=0?'+':'')+marge.toFixed(2)+' $';
-    var pct=Math.min(100,Math.round((proj/D.plafond)*100));
-    jauge.style.width=pct+'%';
-    st.textContent=pct+' %';
-  }
-  rTick.addEventListener('input',maj); rQ.addEventListener('input',maj); cCamp.addEventListener('change',maj); maj();
-})();
-</script>`;
-    return { type: 'mini-app', titre, description, html: html.trim() };
+    const lignesHtml = postes
+      .map((p) => `<tr><td>${echapperHtml(p.poste)}</td><td>${p.appels}</td><td>${p.cout.toFixed(2)} $</td></tr>`)
+      .join('');
+    const html = `<div class="carte"><b>${coutActuel.toFixed(2)} $ / ${BUDGET_PLAFOND_DOLLARS} $</b></div><details open><summary>${langue === 'fr' ? 'Postes LLM' : 'LLM operations'}</summary><table><tbody>${lignesHtml}</tbody></table></details>`;
+    return {
+      type: 'mini-app',
+      titre,
+      description,
+      html,
+      widget: 'budget',
+      donneesWidget: {
+        budget: {
+          coutActuel,
+          appelsActuels,
+          tickMin: etat.moteur.tickMinutes,
+          plafond: BUDGET_PLAFOND_DOLLARS,
+          postes,
+        },
+      },
+    };
   }
 
   if (sujet === 'domaines') {
@@ -450,32 +391,20 @@ export function genererMiniAppLocale(
     }));
     const titre = langue === 'fr' ? 'Explorateur des domaines Drive' : 'Drive domain explorer';
     const description = langue === 'fr'
-      ? 'Filtre et trie les domaines réels de ton Index.'
-      : 'Filter and sort actual domains from your Index.';
-    const html = `
-<div class="carte">
-  <input id="q" type="search" placeholder="${langue === 'fr' ? 'Filtrer un domaine…' : 'Filter domain…'}" style="width:100%;" />
-</div>
-<div class="carte">
-  <table><thead><tr><th>${langue === 'fr' ? 'Domaine' : 'Domain'}</th><th>${langue === 'fr' ? 'Documents' : 'Documents'}</th></tr></thead><tbody id="tb"></tbody></table>
-</div>
-<script>
-(function(){
-  var L=${jsonPourScript(domaines)}, q=document.getElementById('q'), tb=document.getElementById('tb');
-  function rendre(){
-    var f=(q.value||'').toLowerCase().trim();
-    tb.textContent='';
-    L.filter(function(x){return !f||x.domaine.toLowerCase().indexOf(f)>=0;}).forEach(function(x){
-      var tr=document.createElement('tr');
-      var td1=document.createElement('td'); td1.textContent=x.domaine;
-      var td2=document.createElement('td'); td2.textContent=String(x.total);
-      tr.appendChild(td1); tr.appendChild(td2); tb.appendChild(tr);
-    });
-  }
-  q.addEventListener('input',rendre); rendre();
-})();
-</script>`;
-    return { type: 'mini-app', titre, description, html: html.trim() };
+      ? 'Filtre et explore les domaines réels de ton Index.'
+      : 'Filter and explore actual domains from your Index.';
+    const lignesHtml = domaines
+      .map((d) => `<tr><td>${echapperHtml(d.domaine)}</td><td>${d.total}</td></tr>`)
+      .join('');
+    const html = `<div class="carte"><table><tbody>${lignesHtml}</tbody></table></div>`;
+    return {
+      type: 'mini-app',
+      titre,
+      description,
+      html,
+      widget: 'domaines',
+      donneesWidget: { domaines },
+    };
   }
 
   const vue = construireVueSignauxCopilote(
@@ -485,9 +414,9 @@ export function genererMiniAppLocale(
     undefined,
     extraireExclusionsSignauxCopilote(donnees.copiloteBrut),
   );
-  const elements = [
+  const elements: NonNullable<DonneesWidgetMiniApp['signaux']> = [
     ...vue.expirations.map((c) => ({
-      type: 'expiration',
+      type: 'expiration' as const,
       titre: c.titre,
       domaine: c.chemin || c.domaine || '—',
       montant: Number(c.action.montant ?? 0) || 0,
@@ -495,7 +424,7 @@ export function genererMiniAppLocale(
       echeance: String(c.action.dateExpiration ?? c.action.echeance ?? ''),
     })),
     ...vue.factures.map((c) => ({
-      type: 'facture',
+      type: 'facture' as const,
       titre: c.titre,
       domaine: c.chemin || c.domaine || '—',
       montant: Number(c.action.montant ?? 0) || 0,
@@ -503,7 +432,7 @@ export function genererMiniAppLocale(
       echeance: String(c.action.echeance ?? ''),
     })),
     ...vue.argent.map((c) => ({
-      type: 'argent',
+      type: 'argent' as const,
       titre: c.titre,
       domaine: c.chemin || c.domaine || '—',
       montant: Number(c.action.montantTotal ?? c.action.montant ?? 0) || 0,
@@ -511,7 +440,7 @@ export function genererMiniAppLocale(
       echeance: String(c.action.echeance ?? ''),
     })),
     ...vue.signauxRepli.map((s) => ({
-      type: s.section === 'expiration' ? 'expiration' : 'argent',
+      type: (s.section === 'expiration' ? 'expiration' : 'argent') as 'expiration' | 'argent',
       titre: s.titre,
       domaine: s.chemin || '—',
       montant: s.montant ?? 0,
@@ -526,74 +455,18 @@ export function genererMiniAppLocale(
   const description = langue === 'fr'
     ? 'Filtre par catégorie, recherche par mot-clé et total en direct sur tes signaux réels.'
     : 'Filter by category, search by keyword, and see live totals from your actual signals.';
-  const lib = langue === 'fr'
-    ? {
-        tous: 'Tous',
-        exp: 'Expirations',
-        fac: 'Factures',
-        arg: 'À réclamer',
-        rech: 'Filtrer…',
-        total: 'Total affiché',
-        elem: 'Élément',
-        type: 'Catégorie',
-        montant: 'Montant',
-      }
-    : {
-        tous: 'All',
-        exp: 'Expirations',
-        fac: 'Bills',
-        arg: 'To claim',
-        rech: 'Filter…',
-        total: 'Shown total',
-        elem: 'Item',
-        type: 'Category',
-        montant: 'Amount',
-      };
-
-  const html = `
-<div class="carte">
-  <div class="filtres">
-    <button type="button" class="f actif" data-f="tous">${lib.tous}</button>
-    <button type="button" class="f" data-f="expiration">${lib.exp}</button>
-    <button type="button" class="f" data-f="facture">${lib.fac}</button>
-    <button type="button" class="f" data-f="argent">${lib.arg}</button>
-  </div>
-  <input id="q" type="search" placeholder="${lib.rech}" style="width:100%;margin-bottom:8px;" />
-  <div><b>${lib.total} :</b> <span id="tot"></span></div>
-</div>
-<div class="carte">
-  <table><thead><tr><th>${lib.elem}</th><th>${lib.type}</th><th>${lib.montant}</th></tr></thead><tbody id="tb"></tbody></table>
-</div>
-<script>
-(function(){
-  var L=${jsonPourScript(elements)}, loc=${jsonPourScript(locale)}, cat='tous';
-  var q=document.getElementById('q'), tb=document.getElementById('tb'), tot=document.getElementById('tot');
-  var btns=Array.prototype.slice.call(document.querySelectorAll('.f'));
-  btns.forEach(function(b){b.addEventListener('click',function(){
-    cat=b.getAttribute('data-f')||'tous';
-    btns.forEach(function(x){x.classList.toggle('actif',x===b);});
-    rendre();
-  });});
-  function rendre(){
-    var f=(q.value||'').toLowerCase().trim(), sum=0;
-    tb.textContent='';
-    L.filter(function(x){
-      if(cat!=='tous'&&x.type!==cat) return false;
-      return !f||(x.titre+' '+x.domaine).toLowerCase().indexOf(f)>=0;
-    }).forEach(function(x){
-      sum+=Number(x.montant)||0;
-      var tr=document.createElement('tr');
-      var td1=document.createElement('td'); td1.textContent=x.titre;
-      var td2=document.createElement('td'); td2.textContent=x.type;
-      var td3=document.createElement('td'); td3.textContent=x.montant>0?(x.montant.toLocaleString(loc)+' '+x.devise):'—';
-      tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tb.appendChild(tr);
-    });
-    tot.textContent=sum>0?sum.toFixed(2)+' CAD':'0';
-  }
-  q.addEventListener('input',rendre); rendre();
-})();
-</script>`;
-  return { type: 'mini-app', titre, description, html: html.trim() };
+  const lignesHtml = elements
+    .map((el) => `<tr><td>${echapperHtml(el.titre)}</td><td>${el.type}</td><td>${el.montant > 0 ? `${el.montant.toLocaleString(locale)} ${echapperHtml(el.devise)}` : '—'}</td></tr>`)
+    .join('');
+  const html = `<div class="carte"><table><tbody>${lignesHtml}</tbody></table></div>`;
+  return {
+    type: 'mini-app',
+    titre,
+    description,
+    html,
+    widget: 'signaux',
+    donneesWidget: { signaux: elements },
+  };
 }
 
 function compterDomaines(donnees: DonneesAssistant): SerieGraphique[] {

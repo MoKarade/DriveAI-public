@@ -706,10 +706,12 @@ test.describe('F-E2E-4 — Vue d’état claire & i18n', () => {
       verifierCoherenceFileRevue(textePage, nbAFaireAccueil);
     });
 
-    await test.step('[F-E2E-4][T1.4] Budget mensuel dans KPI + Total relevé, panneau Avancé absent', async () => {
+    await test.step('[F-E2E-4][T1.4] Budget mensuel dans KPI, Plafonds & classement visibles, panneau Avancé absent', async () => {
       await expect(page.locator('details.avance')).toHaveCount(0);
       await expect(page.locator('.tuiles-3')).toContainText('16,42 $');
-      await expect(page.getByText('Total relevé')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Plafonds & quotas' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Suivi des classements' })).toBeVisible();
+      await expect(page.getByText('Total relevé')).toHaveCount(0);
     });
 
     await test.step('[F-E2E-4][T2.1] Suivi d’archivage explicite et honnête : tri_archives_jour mesuré (18), aucun total inventé', async () => {
@@ -881,10 +883,15 @@ test.describe('P0-2 — Onglet État séparé & Réglages recentré (@lot-r4)', 
       await expect(nav.getByRole('button', { name: 'État', exact: true })).toBeVisible();
 
       await allerSection(page, testInfo, 'État');
-      await expect(page.getByRole('heading', { name: 'État du moteur' })).toBeVisible();
-      await expect(page.getByRole('heading', { name: /À revoir/i })).toBeVisible();
+      await expect(page.locator('section.moteur-bandeau')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Plafonds & quotas' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Suivi des classements' })).toBeVisible();
+      await expect(page.locator('details[aria-label="À revoir"] > summary')).toContainText(/À revoir · \d+/);
+      await expect(page.locator('details[aria-label="Actions récentes"] > summary')).toContainText(/Actions récentes · \d+/);
       await expect(page.locator('.tuiles-3')).toContainText('16,42 $');
       await expect(page.locator('details.avance')).toHaveCount(0);
+      await expect(page.locator('.etat-logique')).toHaveCount(0);
+      await expect(page.getByText('Total relevé')).toHaveCount(0);
 
       await allerSection(page, testInfo, 'Réglages');
       await expect(page.getByText('Moteur et synchronisation')).toBeVisible();
@@ -1065,11 +1072,11 @@ test.describe('P0-4 — Télémétrie moteur & app dans État (@lot-r4)', () => 
 
     await allerSection(page, testInfo, 'État');
 
-    await test.step('[P0-4][T1.1][T1.2][T1.3] Compteurs tri_archives_jour (18), tri_fond_fils_jour (171), tri_anciens_fils_jour (12) et note mesurée honnête', async () => {
+    await test.step('[P0-4][T1.1][T1.2][T1.3] Compteurs tri_archives_jour (18) sans note-archivage verbeuse', async () => {
       const celluleArchives = page.locator('.statut-cellule', { hasText: 'Fils archivés aujourd’hui' });
       await expect(celluleArchives).toBeVisible();
       await expect(celluleArchives.locator('b')).toHaveText('18');
-      await expect(page.locator('.note-archivage')).toContainText('Compteur quotidien mesuré');
+      await expect(page.locator('.note-archivage')).toHaveCount(0);
       const texteEtat = await page.locator('main.contenu').innerText();
       expect(texteEtat).not.toMatch(/\b(214|1\s*842)\s+archiv/i);
     });
@@ -2080,10 +2087,12 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
       await expect(page.locator('.statut-cellule', { hasText: 'Fils archivés aujourd’hui' })).toContainText('18');
     });
 
-    await test.step('[S2.4] Budget mensuel KPI, Total relevé et absence du panneau Avancé', async () => {
+    await test.step('[S2.4] Budget mensuel KPI, Plafonds & classement visibles et absence du panneau Avancé', async () => {
       await expect(page.locator('details.avance')).toHaveCount(0);
       await expect(page.locator('.tuiles-3')).toContainText('16,42 $');
-      await expect(page.getByText('Total relevé')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Plafonds & quotas' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Suivi des classements' })).toBeVisible();
+      await expect(page.getByText('Total relevé')).toHaveCount(0);
     });
 
     await test.step('[S2.5] Bascule Français → English dans Réglages puis vérification Status (État) et retour Français', async () => {
@@ -2098,7 +2107,8 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
       const tuilesKpi = page.locator('.tuiles-3');
       await expect(tuilesKpi.getByText('documents filed')).toBeVisible();
       await expect(tuilesKpi.getByText('emails sorted')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Engine status' })).toBeVisible();
+      await expect(page.locator('section.moteur-bandeau')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Limits & quotas' })).toBeVisible();
       await expect(page.locator('details.avance')).toHaveCount(0);
 
       if (tel) {
@@ -2288,12 +2298,17 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     verifierAucuneErreur(journal);
   });
 
-  test('Lot 1B @lot-1b — onglet Copilote, synthèse semaine, fil « Ce qui a bougé dans ton Drive » et filtres', async ({ page }, testInfo) => {
+  test('Lot 1B @lot-1b — onglet Copilote épuré (Assistant par défaut), pilules À faire / Activité et filtres', async ({ page }, testInfo) => {
     const journal = await preparerApp(page, testInfo);
     await allerSection(page, testInfo, 'Copilote');
 
     await expect(page.getByRole('heading', { level: 1, name: 'Copilote', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Actions utiles de la semaine' })).toBeVisible();
+    await expect(page.locator('.carte.assistant-espace')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Tableau de bord DriveAI' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Activité', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Ce qui a bougé dans ton Drive/ })).toBeVisible();
 
     const filtres = page.getByRole('group', { name: 'Filtrer les mouvements Drive' });
@@ -2312,6 +2327,8 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     await auditerCiblesTactiles(page, `${testInfo.project.name}/Lot1B/Copilote`);
     expect((await mesurerDebordement(page)).page).toBeLessThanOrEqual(0);
 
+    await page.getByRole('button', { name: /À faire/ }).click();
+    await expect(page.getByRole('heading', { name: 'Actions utiles de la semaine' })).toBeVisible();
     await page.getByRole('button', { name: /Ouvrir Documents/ }).click();
     await attendreListingPret(page);
     await expect(page.getByRole('heading', { level: 1, name: 'Documents', exact: true })).toBeVisible();
@@ -2319,9 +2336,10 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     verifierAucuneErreur(journal);
   });
 
-  test('Lot 2B @lot-2b — cartes proactives Copilote, démarche en cours, Regrouper + Annuler et cibles >= 44px', async ({ page }, testInfo) => {
+  test('Lot 2B @lot-2b — cartes proactives Copilote (pilule À faire), démarche en cours, Regrouper + Annuler et cibles >= 44px', async ({ page }, testInfo) => {
     const journal = await preparerApp(page, testInfo);
     await allerSection(page, testInfo, 'Copilote');
+    await page.getByRole('button', { name: /À faire/ }).click();
 
     await expect(page.getByRole('heading', { name: /Propositions et démarches/ })).toBeVisible();
     await expect(page.getByText('Regrouper 2 doc(s) « Bellerives »')).toBeVisible();
@@ -2339,9 +2357,10 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     verifierAucuneErreur(journal);
   });
 
-  test('Lot 3B @lot-3b — sections Expirations, Factures, Argent à récupérer, Marquer réclamé et cibles >= 44px', async ({ page }, testInfo) => {
+  test('Lot 3B @lot-3b — sections Expirations, Factures, Argent à récupérer (pilule À faire), Marquer réclamé et cibles >= 44px', async ({ page }, testInfo) => {
     const journal = await preparerApp(page, testInfo);
     await allerSection(page, testInfo, 'Copilote');
+    await page.getByRole('button', { name: /À faire/ }).click();
 
     await expect(page.getByRole('heading', { name: /Expirations & pièces manquantes/ })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Factures & abonnements/ })).toBeVisible();
@@ -2359,19 +2378,26 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     verifierAucuneErreur(journal);
   });
 
-  test('Lot 4B-2 @lot-4b-2 — Fiches 360°, Checklists/Packs, Questions IA, Règles 1 phrase, Actions semaine & 320px@24px', async ({ page }, testInfo) => {
-    const journal = await preparerApp(page, testInfo, { theme: 'clair' });
+  test('Lot 4B-2 @lot-4b-2 — Assistant par défaut, Mini-app sandboxée, Fiches 360°, Checklists/Packs, Règles 1 phrase & 320px@24px', async ({ page }, testInfo) => {
+    const journal = await preparerApp(page, testInfo);
+    await choisirTheme(page, testInfo, 'clair');
     await allerSection(page, testInfo, 'Copilote');
 
-    await expect(page.getByText('Priorités de la semaine')).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Checklists & changement de vie/ })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Fiches 360° par sujet/ })).toBeVisible();
-    await expect(page.getByRole('heading', { name: /Règles en 1 phrase/ })).toBeVisible();
+    // #18 Assistant par défaut (4 puces + question IA + simulateur budget interactif)
+    await expect(page.getByRole('button', { name: 'Mini-app budget', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mini-app budget', exact: true }).click();
+    await expect(page.getByText('Projection mois')).toBeVisible();
+    await page.getByLabel('Intervalle moteur (min)').fill('15');
 
-    // #18 Question IA
     await page.getByPlaceholder('Poser une question sur vos documents…').fill('Où est mon bail ?');
     await page.getByRole('button', { name: 'Demander', exact: true }).click();
     await expect(page.getByText(/2 document\(s\) pertinents trouvés/)).toBeVisible();
+
+    // Pilule À faire : Priorités, Checklists + Pack 1-clic, Fiches 360°
+    await page.getByRole('button', { name: /À faire/ }).click();
+    await expect(page.getByText('Priorités de la semaine')).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Checklists & changement de vie/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Fiches 360° par sujet/ })).toBeVisible();
 
     // #13–#15 Checklist + Pack 1-clic
     const cb = page.getByRole('checkbox', { name: /Assurance habitation/ });
@@ -2387,7 +2413,9 @@ test.describe('Tier 4 — Parcours utilisateurs bout-en-bout S1 à S6', () => {
     await page.getByRole('tab', { name: /Anna/ }).click();
     await expect(page.getByText('2026-06-12_Dossier_Anna_Exemple.pdf')).toBeVisible();
 
-    // #19 Règles en 1 phrase
+    // Pilule Règles : #19 Règles en 1 phrase
+    await page.getByRole('button', { name: /Règles/ }).click();
+    await expect(page.getByRole('heading', { name: /Règles en 1 phrase/ })).toBeVisible();
     await page.getByPlaceholder('Ex. : classer les factures Gaz dans Finances').fill('Classer factures eau dans Finances');
     await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
     await expect(page.getByText('Classer factures eau dans Finances')).toBeVisible();

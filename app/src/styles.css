@@ -1094,6 +1094,13 @@ details.carte[open] > summary::after { transform: rotate(90deg); }
   flex-wrap: wrap;
   gap: 0.45rem;
 }
+.assistant-suggestions .puce-action {
+  min-width: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .assistant-fil {
   display: flex;
   flex-direction: column;
@@ -1132,7 +1139,13 @@ details.carte[open] > summary::after { transform: rotate(90deg); }
   position: sticky;
   bottom: 0.5rem;
   z-index: 2;
-  background: var(--carte);
+  background: var(--fond);
+  flex-wrap: wrap;
+  border-radius: var(--r-l);
+}
+.assistant-envoi .bouton-ligne {
+  min-height: 44px;
+  min-width: 44px;
 }
 .assistant-visuel {
   display: flex;
@@ -1232,3 +1245,36 @@ details.carte[open] > summary::after { transform: rotate(90deg); }
   background: var(--fond);
 }
 .assistant-miniapp-frame.agrandi { height: 520px; }
+.assistant-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+.assistant-widget-controles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.assistant-widget-champ {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.86rem;
+  color: var(--texte);
+}
+.assistant-widget-champ input[type="range"] {
+  min-height: 44px;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.assistant-widget-filtre {
+  min-height: 44px;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--r-m);
+  border: 1px solid var(--bordure-champ);
+  background: var(--fond);
+  color: var(--texte);
+}

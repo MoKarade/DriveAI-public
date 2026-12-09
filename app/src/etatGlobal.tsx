@@ -47,9 +47,21 @@ export function useEtatGlobal(): EtatGlobal {
 }
 
 const INTERVALLE_MS = 5 * 60 * 1000; // aligné sur le tick moteur — plus court ne montrerait rien de neuf
-const CLE_SNAPSHOT_ETAT = 'driveai.etatSnapshot.v1';
+const CLE_SANTE_RAPIDE = 'driveai.santeRapide.v1';
+const CLE_SNAPSHOT_HERITE = 'driveai.etatSnapshot.v1';
 const TAILLE_MAX_SNAPSHOT = 1_500_000;
 const abonnesProgression = new Set<() => void>();
+
+// Cache complet en mémoire vive uniquement (jamais persisté en storage — ADR-0007).
+let cacheEtatMemoire: { donnees: DonneesEtat; synchroA: Date } | null = null;
+
+function viderCacheEtatMemoire(): void {
+  cacheEtatMemoire = null;
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('driveai:deconnexion', viderCacheEtatMemoire);
+}
 
 // Remplace les 12 lectures individuelles (dont lirePlage('Coûts', 'A2:D40')) par 2 vagues `values:batchGet`.
 const PLAGES_VAGUE_1: Array<{ onglet: string; plage: string }> = [
@@ -71,25 +83,36 @@ const PLAGES_VAGUE_2: Array<{ onglet: string; plage: string }> = [
   { onglet: 'Journal', plage: 'A2:D' },
 ];
 
-interface SnapshotEtat {
+/**
+ * Snapshot technique non nominatif (ADR-0007) : uniquement les 4 onglets techniques
+ * (`Santé`, `Réglages`, `Télémétrie`, `Coûts`) — jamais `Index`, `Journal`, `Copilote`,
+ * `Signaux`, `Liens`, `Entités`, `Actions` ni `Réorg`.
+ */
+interface SnapshotSanteRapide {
   v: 1;
   sauvegardeA?: string;
-  donnees: DonneesEtat;
+  santeBrut: string[][];
+  reglagesBrut: string[][];
+  telemetrieBrut: string[][];
+  coutsBrut: string[][];
 }
 
 function lireSnapshotEtat(): { donnees: DonneesEtat; synchroA: Date | null } | null {
+  if (cacheEtatMemoire) {
+    return { donnees: cacheEtatMemoire.donnees, synchroA: cacheEtatMemoire.synchroA };
+  }
   try {
     if (typeof sessionStorage === 'undefined') return null;
-    const brut = sessionStorage.getItem(CLE_SNAPSHOT_ETAT);
+    sessionStorage.removeItem(CLE_SNAPSHOT_HERITE);
+    const brut = sessionStorage.getItem(CLE_SANTE_RAPIDE);
     if (!brut || brut.length > TAILLE_MAX_SNAPSHOT) return null;
-    const parsed = JSON.parse(brut) as Partial<SnapshotEtat>;
-    const d = parsed?.donnees;
+    const parsed = JSON.parse(brut) as Partial<SnapshotSanteRapide>;
     if (
       parsed?.v !== 1 ||
-      !d ||
-      !Array.isArray(d.index) ||
-      !Array.isArray(d.santeBrut) ||
-      !Array.isArray(d.journalBrut)
+      !Array.isArray(parsed.santeBrut) ||
+      !Array.isArray(parsed.reglagesBrut) ||
+      !Array.isArray(parsed.telemetrieBrut) ||
+      !Array.isArray(parsed.coutsBrut)
     ) {
       return null;
     }
@@ -97,18 +120,18 @@ function lireSnapshotEtat(): { donnees: DonneesEtat; synchroA: Date | null } | n
     const synchroA = date && !Number.isNaN(date.getTime()) ? date : null;
     return {
       donnees: {
-        index: d.index,
-        santeBrut: d.santeBrut,
-        journalBrut: d.journalBrut,
-        reglagesBrut: Array.isArray(d.reglagesBrut) ? d.reglagesBrut : [],
-        telemetrieBrut: Array.isArray(d.telemetrieBrut) ? d.telemetrieBrut : [],
-        coutsBrut: Array.isArray(d.coutsBrut) ? d.coutsBrut : [],
-        reorgBrut: Array.isArray(d.reorgBrut) ? d.reorgBrut : [],
-        actionsBrut: Array.isArray(d.actionsBrut) ? d.actionsBrut : [],
-        copiloteBrut: Array.isArray(d.copiloteBrut) ? d.copiloteBrut : [],
-        liensBrut: Array.isArray(d.liensBrut) ? d.liensBrut : [],
-        signauxBrut: Array.isArray(d.signauxBrut) ? d.signauxBrut : [],
-        entitesBrut: Array.isArray(d.entitesBrut) ? d.entitesBrut : [],
+        index: [],
+        santeBrut: parsed.santeBrut,
+        journalBrut: [],
+        reglagesBrut: parsed.reglagesBrut,
+        telemetrieBrut: parsed.telemetrieBrut,
+        coutsBrut: parsed.coutsBrut,
+        reorgBrut: [],
+        actionsBrut: [],
+        copiloteBrut: [],
+        liensBrut: [],
+        signauxBrut: [],
+        entitesBrut: [],
       },
       synchroA,
     };
@@ -118,21 +141,26 @@ function lireSnapshotEtat(): { donnees: DonneesEtat; synchroA: Date | null } | n
 }
 
 function sauvegarderSnapshotEtat(donnees: DonneesEtat, horodatage: Date): void {
+  cacheEtatMemoire = { donnees, synchroA: horodatage };
   try {
     if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(CLE_SNAPSHOT_HERITE);
     if (Object.keys(google).includes('estConnecte') && typeof google.estConnecte === 'function' && !google.estConnecte()) {
       return;
     }
-    const payload = (d: DonneesEtat): string =>
-      JSON.stringify({ v: 1, sauvegardeA: horodatage.toISOString(), donnees: d });
-    let json = payload(donnees);
-    if (json.length > TAILLE_MAX_SNAPSHOT) {
-      json = payload({ ...donnees, journalBrut: donnees.journalBrut.slice(-250) });
-    }
+    const snap: SnapshotSanteRapide = {
+      v: 1,
+      sauvegardeA: horodatage.toISOString(),
+      santeBrut: donnees.santeBrut,
+      reglagesBrut: donnees.reglagesBrut,
+      telemetrieBrut: donnees.telemetrieBrut,
+      coutsBrut: donnees.coutsBrut,
+    };
+    const json = JSON.stringify(snap);
     if (json.length <= TAILLE_MAX_SNAPSHOT) {
-      sessionStorage.setItem(CLE_SNAPSHOT_ETAT, json);
+      sessionStorage.setItem(CLE_SANTE_RAPIDE, json);
     } else {
-      sessionStorage.removeItem(CLE_SNAPSHOT_ETAT);
+      sessionStorage.removeItem(CLE_SANTE_RAPIDE);
     }
   } catch {
     /* quota dépassé ou stockage indisponible : ignoré sans casser l'app */
