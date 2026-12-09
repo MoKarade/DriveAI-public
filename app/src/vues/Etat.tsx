@@ -393,8 +393,10 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
         <div className="tuile">
           <b>{syn.gmail.totalTries.toLocaleString(locale)}</b>
           <small>{t('filsTries', langue)}</small>
-          {archivesMesurees && archivesJour > 0 && (
-            <span className="d ok">+{archivesJour} {t('aujourdhuiCourt', langue)}</span>
+          {(syn.gmail.triesAujourdhui > 0 || (archivesMesurees && archivesJour > 0)) && (
+            <span className="d ok">
+              +{syn.gmail.triesAujourdhui > 0 ? syn.gmail.triesAujourdhui : archivesJour} {t('aujourdhuiCourt', langue)}
+            </span>
           )}
         </div>
         <div className="tuile">

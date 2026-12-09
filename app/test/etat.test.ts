@@ -49,6 +49,7 @@ describe('cleEtatIndex : dédup des familles reset/campagne (revue de fond 2026-
     expect(statutLisible('tri33-04-route')).toBe('classé');
     expect(statutLisible('tri33-doublon')).toBe('doublon');
     expect(statutLisible('tri33-reste')).toBe('à trier');
+    expect(statutLisible('tri33-04-reste')).toBe('manuel');
     // Statuts produit inchangés ; gardes rares gardent leur libellé technique.
     expect(statutLisible('classé')).toBe('classé');
     expect(statutLisible('tri33-protege')).toBe('tri33-protege');
@@ -1641,7 +1642,57 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
       aTrier: 2,
       aVerifier: 3,
       quarantaineOuErreur: 1,
-      confianceBasse: 0,
+      confianceBasse: 50, // déjà comptée dans classe : zéro double comptage dans restants
     })).toEqual({ traites: 994, restants: 6, total: 1000, pourcentage: 99.4 });
+  });
+
+  it('fiabilisation compteurs : marqueurs, corbeillé, déplacé, confianceBasse, tri|unsub|, maintenanceSante et triesAujourdhui', () => {
+    const maintenantFiab = new Date(2026, 11, 9, 13, 30); // 2026-12-09 13:30 locale
+    const brut = etatCourantIndex(interpreterIndex([
+      ['drive|c1', '12/9/2026 10:12:00', 'Doc1.pdf', '02', '02', 'classé', '', '0.40'],
+      ['drive|d1', '12/9/2026 00:01:00', 'Doc2.pdf', '02', '02', 'déplacé', '', '0.90'],
+      ['drive|corb1', '12/9/2026 00:01:00', 'Supprime.pdf', '', '', 'corbeillé', '', '0.10'],
+      ['drive|t1', '12/9/2026 09:51:00', 'App.apk', '', '_Technique', 'technique', '', '0.05'],
+      ['drive|m1', '12/9/2026 09:52:00', 'Img.jpg', '', '_Médias', 'média', '', '0.10'],
+      ['tri33-04|tri33|imm1', '7/29/2026 15:42:00', 'Passeport.pdf', '04', '', 'tri33-04-reste', '', ''],
+      ['mission|m1', '12/9/2026 10:00:00', 'Mission', '', '', 'mission', '', ''],
+      ['analyse|a1', '12/9/2026 10:00:00', 'Analyse', '', '', 'classé', '', ''],
+      ['retour-orphelin|o1', '12/9/2026 10:00:00', 'Orphelin', '', '', 'déplacé', '', ''],
+      ['corrmanuelle|cm1', '12/9/2026 10:00:00', 'Corr', '', '', 'corr', '', ''],
+      ['agenda|ag1', '12/9/2026 10:00:00', 'Agenda', '', '', 'evenement', '', ''],
+      ['agenda-exp|ae1', '12/9/2026 10:00:00', 'Exp', '', '', 'evenement', '', ''],
+      ['tri|fil100|1000|1', '12/9/2026 08:00:00', 'Banque', '', '', 'trié', '', ''],
+      ['tri|unsub|sender@exemple.test', '12/9/2026 08:05:00', 'Infolettre', '', '', 'infolettre-desabo', '', ''],
+    ]));
+
+    const syn = syntheseEtat({
+      index: brut,
+      santeBrut: [
+        ['Dernier passage OK : 2026-12-09 13:29'],
+        ['Résolution des identifiants (C49-16) : ✅ terminée — 0 retrouvés'],
+        ['Résolution des identifiants (C49-16) : ✅ terminée — 0 retrouvés'],
+      ],
+      journalBrut: [],
+      reglagesBrut: [['TICK_MINUTES', '10']],
+      telemetrieBrut: [],
+      coutsBrut: [],
+    }, { maintenant: maintenantFiab });
+
+    expect(syn.fichiers.total).toBe(5);
+    expect(syn.fichiers.classe).toBe(2); // classé + déplacé
+    expect(syn.fichiers.manuel).toBe(1); // tri33-04-reste
+    expect(syn.fichiers.aTrier).toBe(0);
+    expect(syn.fichiers.confianceBasse).toBe(1); // c1 uniquement, jamais t1/m1/corb1
+    expect(syn.fichiers.traitesAujourdhui).toBe(3); // c1 + t1 + m1 (jamais déplacé ni corbeillé)
+    expect(calculerAvancementClassement(syn.fichiers)).toEqual({
+      traites: 5,
+      restants: 0,
+      total: 5,
+      pourcentage: 100,
+    });
+    expect(syn.gmail.tries).toBe(1);
+    expect(syn.gmail.triesAujourdhui).toBe(1);
+    expect(syn.moteur.maintenanceSante.filter((m) => m.cle === 'resolutionFileId')).toHaveLength(1);
+    expect(lignesSuspects(interpreterIndex([['tri|unsub|x', '2026-12-09', 'Info', '', '', 'suspect', '', '']]))).toHaveLength(0);
   });
 });
