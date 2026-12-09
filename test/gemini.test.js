@@ -58,7 +58,8 @@ test('CONFIG : cette étape ne change AUCUN modèle appelé (la bascule est l\'�
   const { CONFIG } = ctx();
   assert.ok(/^claude-/.test(CONFIG.LLM_MODELE) && /^claude-/.test(CONFIG.LLM_MODELE_FALLBACK) && /^claude-/.test(CONFIG.ANALYSE_V2_MODELE));
   assert.strictEqual(CONFIG.GEMINI_MODELE_PETIT, 'gemini-3.5-flash-lite');
-  assert.strictEqual(CONFIG.GEMINI_MODELE_GRAND, 'gemini-3.8-flash');
+  assert.strictEqual(CONFIG.GEMINI_MODELE_GRAND, 'gemini-4-hydrogen');
+  assert.ok(CONFIG.LLM_MAX_TOKENS_TRI >= 600, 'LLM_MAX_TOKENS_TRI relevé pour éviter la troncature');
 });
 
 /* ---------- requête : Anthropic → Gemini ---------- */
@@ -290,7 +291,7 @@ test('sonderGemini : clé absente → aucun appel, aucune panne posée ; clé pr
   cle = 'k';
   const r = c.sonderGemini();
   assert.match(r, /gemini-3\.5-flash-lite : OK/);
-  assert.match(r, /gemini-3\.8-flash : ÉCHEC HTTP 403/);
+  assert.match(r, /gemini-4-hydrogen : ÉCHEC HTTP 403/);
   assert.strictEqual(appels, 2);
   assert.ok(!ecrits.includes('DriveAI_LLM_PANNE'), 'une sonde ratée ne suspend jamais le moteur de production');
   assert.strictEqual(c.estPannePlateforme_(), false);
@@ -324,7 +325,8 @@ test('prefixeUsage_ : flash-lite avant flash ; un Gemini inconnu tombe dans le p
   const c = ctx();
   assert.strictEqual(c.prefixeUsage_('gemini-3.5-flash-lite'), 'gl35');
   assert.strictEqual(c.prefixeUsage_('gemini-3.8-flash'), 'g38');
-  assert.strictEqual(c.prefixeUsage_('gemini-9-futur'), 'g38');
+  assert.strictEqual(c.prefixeUsage_('gemini-4-hydrogen'), 'g4h');
+  assert.strictEqual(c.prefixeUsage_('gemini-9-futur'), 'g4h');
   assert.strictEqual(c.prefixeUsage_('claude-sonnet-5-5'), 's55');
   assert.strictEqual(c.prefixeUsage_('claude-haiku-5-5'), 'h55');
 });
@@ -332,6 +334,10 @@ test('prefixeUsage_ : flash-lite avant flash ; un Gemini inconnu tombe dans le p
 test('coutDollars_ : un million de jetons de chaque sorte, au prix de la grille Gemini', () => {
   const c = ctx();
   const p = c.CONFIG.LLM_PRIX;
+  assert.strictEqual(c.coutDollars_({ g4hin: M }), p.gemini4h_in);
+  assert.strictEqual(c.coutDollars_({ g4hout: M }), p.gemini4h_out);
+  assert.strictEqual(c.coutDollars_({ g4hcr: M }), p.gemini4h_cr);
+  assert.strictEqual(p.gemini4h_cw, 0, 'le cache de Gemini 4 est implicite : aucune écriture facturée à part');
   assert.strictEqual(c.coutDollars_({ g38in: M }), p.gemini38_in);
   assert.strictEqual(c.coutDollars_({ g38out: M }), p.gemini38_out);
   assert.strictEqual(c.coutDollars_({ g38cr: M }), p.gemini38_cr);
@@ -357,7 +363,8 @@ test('PRIX relevés le 05/11/2026 : Gemini 3.8 Flash 0,75/3,75 $, 3.5 Flash-Lite
 
 test('jetonsParFamille_ : les deux familles Gemini sont publiées (nombres seulement) ; un mois d\'avant Gemini donne 0, pas NaN', () => {
   const c = ctx();
-  const j = plat(c.jetonsParFamille_({ g38in: 5, g38out: 6, g38cw: 0, g38cr: 7, gl35in: 1, gl35out: 2 }));
+  const j = plat(c.jetonsParFamille_({ g4hin: 3, g4hout: 4, g4hcr: 8, g38in: 5, g38out: 6, g38cw: 0, g38cr: 7, gl35in: 1, gl35out: 2 }));
+  assert.deepStrictEqual(j.gemini4h, { entree: 3, sortie: 4, cacheEcrit: 0, cacheLu: 8 });
   assert.deepStrictEqual(j.gemini38, { entree: 5, sortie: 6, cacheEcrit: 0, cacheLu: 7 });
   assert.deepStrictEqual(j.gemini35lite, { entree: 1, sortie: 2, cacheEcrit: 0, cacheLu: 0 });
   assert.deepStrictEqual(plat(c.jetonsParFamille_({ h55in: 3 })).gemini38, { entree: 0, sortie: 0, cacheEcrit: 0, cacheLu: 0 });

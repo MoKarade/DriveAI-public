@@ -15,7 +15,7 @@ var _usageRun = null;
 
 /** À appeler en tête de run. `cw`/`cr` = tokens d'ÉCRITURE / LECTURE de cache (prompt caching, Vague 3). */
 function reinitialiserUsage_() {
-  _usageRun = { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, appels: 0, ops: {} };
+  _usageRun = { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, g4hin: 0, g4hout: 0, g4hcw: 0, g4hcr: 0, appels: 0, ops: {} };
 }
 
 /**
@@ -33,13 +33,17 @@ var OP_HORS_ETAPE = '(hors étape)';
  * `sonnet-5` est un préfixe de `sonnet-5-5` : la 5.5 se teste d'abord, sinon elle prendrait le tarif
  * de Sonnet 5. Un identifiant inconnu tombe dans `h` (Haiku 4.5, le plus bas des anciens tarifs).
  * @param {string} modele
- * @return {string} 'g38' | 'gl35' | 'h55' | 's55' | 's5' | 's' | 'h'
+ * @return {string} 'g4h' | 'g38' | 'gl35' | 'h55' | 's55' | 's5' | 's' | 'h'
  */
 function prefixeUsage_(modele) {
   var m = String(modele);
-  // Gemini (ADR-0073) : « flash-lite » se teste AVANT « flash ». Un Gemini inconnu tombe dans `g38`, le
-  // plus cher des deux : un budget surestimé freine trop tôt, jamais trop tard.
-  if (m.indexOf('gemini-') === 0) return m.indexOf('flash-lite') !== -1 ? 'gl35' : 'g38';
+  // Gemini (ADR-0073) : « flash-lite » se teste AVANT « flash » ; 3.6/3.8 restent sur `g38`,
+  // `gemini-4-hydrogen` et tout Gemini futur inconnu tombent dans `g4h` (1,50 $/7,50 $ : sûr pour le frein).
+  if (m.indexOf('gemini-') === 0) {
+    if (m.indexOf('flash-lite') !== -1) return 'gl35';
+    if (m.indexOf('3.8-flash') !== -1 || m.indexOf('3.6-flash') !== -1) return 'g38';
+    return 'g4h';
+  }
   if (m.indexOf('sonnet-5-5') !== -1) return 's55';
   if (m.indexOf('haiku-5-5') !== -1) return 'h55';
   if (m.indexOf('sonnet-5') !== -1) return 's5';
@@ -114,6 +118,7 @@ function flushUsage_() {
   t.s55in += _usageRun.s55in; t.s55out += _usageRun.s55out; t.s55cw += _usageRun.s55cw; t.s55cr += _usageRun.s55cr;
   t.g38in += _usageRun.g38in; t.g38out += _usageRun.g38out; t.g38cw += _usageRun.g38cw; t.g38cr += _usageRun.g38cr;
   t.gl35in += _usageRun.gl35in; t.gl35out += _usageRun.gl35out; t.gl35cw += _usageRun.gl35cw; t.gl35cr += _usageRun.gl35cr;
+  t.g4hin += _usageRun.g4hin; t.g4hout += _usageRun.g4hout; t.g4hcw += _usageRun.g4hcw; t.g4hcr += _usageRun.g4hcr;
   t.appels += _usageRun.appels;
   t.ops = fusionnerOps_(t.ops, _usageRun.ops);
   // FILET (revue flotte C28-58) : cette Property porte AUSSI les totaux que lit le frein budget
@@ -240,9 +245,10 @@ function lireCoutMois_(props, cle) {
       // Idem pour les mois d'AVANT la génération 5.5 (28/10/2026).
       t.h55in = t.h55in || 0; t.h55out = t.h55out || 0; t.h55cw = t.h55cw || 0; t.h55cr = t.h55cr || 0;
       t.s55in = t.s55in || 0; t.s55out = t.s55out || 0; t.s55cw = t.s55cw || 0; t.s55cr = t.s55cr || 0;
-      // Idem pour les mois d'AVANT Gemini (ADR-0073, 05/11/2026).
+      // Idem pour les mois d'AVANT Gemini (ADR-0073, 05/11/2026) et Gemini 4 Hydrogen (09/12/2026).
       t.g38in = t.g38in || 0; t.g38out = t.g38out || 0; t.g38cw = t.g38cw || 0; t.g38cr = t.g38cr || 0;
       t.gl35in = t.gl35in || 0; t.gl35out = t.gl35out || 0; t.gl35cw = t.gl35cw || 0; t.gl35cr = t.gl35cr || 0;
+      t.g4hin = t.g4hin || 0; t.g4hout = t.g4hout || 0; t.g4hcw = t.g4hcw || 0; t.g4hcr = t.g4hcr || 0;
       t.appels = t.appels || 0;
       // `ops` absent = mois entamé AVANT C28-58 : la ventilation démarre à zéro et ne prétend
       // rien sur le passé (elle sera INCOMPLÈTE ce mois-ci — dit explicitement dans l'onglet).
@@ -250,7 +256,7 @@ function lireCoutMois_(props, cle) {
       return t;
     } catch (e) { /* corrompu → on repart à zéro */ }
   }
-  return { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, appels: 0, ops: {} };
+  return { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, g4hin: 0, g4hout: 0, g4hcw: 0, g4hcr: 0, appels: 0, ops: {} };
 }
 
 /**
@@ -339,7 +345,9 @@ function coutDollars_(t) {
           (t.g38in || 0) * p.gemini38_in + (t.g38out || 0) * p.gemini38_out +
           (t.g38cw || 0) * p.gemini38_cw + (t.g38cr || 0) * p.gemini38_cr +
           (t.gl35in || 0) * p.geminil35_in + (t.gl35out || 0) * p.geminil35_out +
-          (t.gl35cw || 0) * p.geminil35_cw + (t.gl35cr || 0) * p.geminil35_cr) / 1e6;
+          (t.gl35cw || 0) * p.geminil35_cw + (t.gl35cr || 0) * p.geminil35_cr +
+          (t.g4hin || 0) * (p.gemini4h_in || 0) + (t.g4hout || 0) * (p.gemini4h_out || 0) +
+          (t.g4hcw || 0) * (p.gemini4h_cw || 0) + (t.g4hcr || 0) * (p.gemini4h_cr || 0)) / 1e6;
 }
 
 /**
@@ -365,7 +373,9 @@ function coutDollarsDelta_(avant, apres) {
     g38in: (apres.g38in || 0) - (avant.g38in || 0), g38out: (apres.g38out || 0) - (avant.g38out || 0),
     g38cw: (apres.g38cw || 0) - (avant.g38cw || 0), g38cr: (apres.g38cr || 0) - (avant.g38cr || 0),
     gl35in: (apres.gl35in || 0) - (avant.gl35in || 0), gl35out: (apres.gl35out || 0) - (avant.gl35out || 0),
-    gl35cw: (apres.gl35cw || 0) - (avant.gl35cw || 0), gl35cr: (apres.gl35cr || 0) - (avant.gl35cr || 0)
+    gl35cw: (apres.gl35cw || 0) - (avant.gl35cw || 0), gl35cr: (apres.gl35cr || 0) - (avant.gl35cr || 0),
+    g4hin: (apres.g4hin || 0) - (avant.g4hin || 0), g4hout: (apres.g4hout || 0) - (avant.g4hout || 0),
+    g4hcw: (apres.g4hcw || 0) - (avant.g4hcw || 0), g4hcr: (apres.g4hcr || 0) - (avant.g4hcr || 0)
   });
 }
 
@@ -385,8 +395,9 @@ function usageRunSnapshot_() {
         s55in: _usageRun.s55in, s55out: _usageRun.s55out, s55cw: _usageRun.s55cw, s55cr: _usageRun.s55cr,
         g38in: _usageRun.g38in, g38out: _usageRun.g38out, g38cw: _usageRun.g38cw, g38cr: _usageRun.g38cr,
         gl35in: _usageRun.gl35in, gl35out: _usageRun.gl35out, gl35cw: _usageRun.gl35cw, gl35cr: _usageRun.gl35cr,
+        g4hin: _usageRun.g4hin, g4hout: _usageRun.g4hout, g4hcw: _usageRun.g4hcw, g4hcr: _usageRun.g4hcr,
         appels: _usageRun.appels }
-    : { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, appels: 0 };
+    : { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0, s5in: 0, s5out: 0, s5cw: 0, s5cr: 0, h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0, g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, g4hin: 0, g4hout: 0, g4hcw: 0, g4hcr: 0, appels: 0 };
 }
 
 /**
@@ -425,7 +436,7 @@ function jetonsParFamille_(t) {
     }
     return o;
   }
-  return { haiku55: somme(['h55']), sonnet55: somme(['s55']), gemini38: somme(['g38']), gemini35lite: somme(['gl35']),
+  return { haiku55: somme(['h55']), sonnet55: somme(['s55']), gemini4h: somme(['g4h']), gemini38: somme(['g38']), gemini35lite: somme(['gl35']),
     anciens: somme(['h', 's', 's5']) };
 }
 
@@ -441,7 +452,7 @@ function syntheseCoutMois_() {
     tokens: t.hin + t.hout + t.hcw + t.hcr + t.sin + t.sout + t.scw + t.scr +
       t.s5in + t.s5out + t.s5cw + t.s5cr + t.h55in + t.h55out + t.h55cw + t.h55cr +
       t.s55in + t.s55out + t.s55cw + t.s55cr + t.g38in + t.g38out + t.g38cw + t.g38cr +
-      t.gl35in + t.gl35out + t.gl35cw + t.gl35cr
+      t.gl35in + t.gl35out + t.gl35cw + t.gl35cr + t.g4hin + t.g4hout + t.g4hcw + t.g4hcr
   };
 }
 
@@ -490,7 +501,8 @@ function syntheseCoutTotal_() {
         h55in: t.h55in || 0, h55out: t.h55out || 0, h55cw: t.h55cw || 0, h55cr: t.h55cr || 0,
         s55in: t.s55in || 0, s55out: t.s55out || 0, s55cw: t.s55cw || 0, s55cr: t.s55cr || 0,
         g38in: t.g38in || 0, g38out: t.g38out || 0, g38cw: t.g38cw || 0, g38cr: t.g38cr || 0,
-        gl35in: t.gl35in || 0, gl35out: t.gl35out || 0, gl35cw: t.gl35cw || 0, gl35cr: t.gl35cr || 0
+        gl35in: t.gl35in || 0, gl35out: t.gl35out || 0, gl35cw: t.gl35cw || 0, gl35cr: t.gl35cr || 0,
+        g4hin: t.g4hin || 0, g4hout: t.g4hout || 0, g4hcw: t.g4hcw || 0, g4hcr: t.g4hcr || 0
       });
       mois += 1;
     } catch (e) {
