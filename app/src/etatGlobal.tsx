@@ -12,7 +12,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { lirePlage, lireProgressionLive, viderCachePlages } from './google';
+import * as google from './google';
 import { LigneIndex, LigneProgression, interpreterIndex, interpreterProgression, etatCourantIndex } from './etat';
 
 export interface DonneesEtat {
@@ -34,11 +34,12 @@ interface EtatGlobal {
   donnees: DonneesEtat | null; // null = premier chargement pas encore abouti
   erreur: string;
   synchroA: Date | null;       // horodatage de la dernière lecture réussie (badge d'en-tête)
+  chargementComplet?: boolean; // true une fois la Vague 2 (Index + Journal) terminée
   rafraichir: (forcer?: boolean) => Promise<void>;
 }
 
 const Ctx = createContext<EtatGlobal>({
-  donnees: null, erreur: '', synchroA: null, rafraichir: async () => {},
+  donnees: null, erreur: '', synchroA: null, chargementComplet: true, rafraichir: async () => {},
 });
 
 export function useEtatGlobal(): EtatGlobal {
@@ -46,62 +47,237 @@ export function useEtatGlobal(): EtatGlobal {
 }
 
 const INTERVALLE_MS = 5 * 60 * 1000; // aligné sur le tick moteur — plus court ne montrerait rien de neuf
+const CLE_SANTE_RAPIDE = 'driveai.santeRapide.v1';
+const CLE_SNAPSHOT_HERITE = 'driveai.etatSnapshot.v1';
+const TAILLE_MAX_SNAPSHOT = 1_500_000;
 const abonnesProgression = new Set<() => void>();
 
+// Cache complet en mémoire vive uniquement (jamais persisté en storage — ADR-0007).
+let cacheEtatMemoire: { donnees: DonneesEtat; synchroA: Date } | null = null;
+
+function viderCacheEtatMemoire(): void {
+  cacheEtatMemoire = null;
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('driveai:deconnexion', viderCacheEtatMemoire);
+}
+
+// Remplace les 12 lectures individuelles (dont lirePlage('Coûts', 'A2:D40')) par 2 vagues `values:batchGet`.
+const PLAGES_VAGUE_1: Array<{ onglet: string; plage: string }> = [
+  { onglet: 'Santé', plage: 'A2:A' },
+  { onglet: 'Réglages', plage: 'A2:B2' },
+  { onglet: 'Télémétrie', plage: 'A2:D30' },
+  { onglet: 'Coûts', plage: 'A2:D40' },
+  { onglet: 'Copilote', plage: 'A2:J' },
+  { onglet: 'Signaux', plage: 'A2:L' },
+  { onglet: 'Entités', plage: 'A2:I' },
+  { onglet: 'Actions', plage: 'A2:H' },
+  { onglet: 'Liens', plage: 'A2:H' },
+  { onglet: 'Réorg', plage: 'A2:H' },
+];
+
+const PLAGES_VAGUE_2: Array<{ onglet: string; plage: string }> = [
+  // Fenêtres OUVERTES (`A2:H` et `A2:D`) : l'Index et le Journal sont append-only.
+  { onglet: 'Index', plage: 'A2:H' },
+  { onglet: 'Journal', plage: 'A2:D' },
+];
+
+/**
+ * Snapshot technique non nominatif (ADR-0007) : uniquement les 4 onglets techniques
+ * (`Santé`, `Réglages`, `Télémétrie`, `Coûts`) — jamais `Index`, `Journal`, `Copilote`,
+ * `Signaux`, `Liens`, `Entités`, `Actions` ni `Réorg`.
+ */
+interface SnapshotSanteRapide {
+  v: 1;
+  sauvegardeA?: string;
+  santeBrut: string[][];
+  reglagesBrut: string[][];
+  telemetrieBrut: string[][];
+  coutsBrut: string[][];
+}
+
+function lireSnapshotEtat(): { donnees: DonneesEtat; synchroA: Date | null } | null {
+  if (cacheEtatMemoire) {
+    return { donnees: cacheEtatMemoire.donnees, synchroA: cacheEtatMemoire.synchroA };
+  }
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    sessionStorage.removeItem(CLE_SNAPSHOT_HERITE);
+    const brut = sessionStorage.getItem(CLE_SANTE_RAPIDE);
+    if (!brut || brut.length > TAILLE_MAX_SNAPSHOT) return null;
+    const parsed = JSON.parse(brut) as Partial<SnapshotSanteRapide>;
+    if (
+      parsed?.v !== 1 ||
+      !Array.isArray(parsed.santeBrut) ||
+      !Array.isArray(parsed.reglagesBrut) ||
+      !Array.isArray(parsed.telemetrieBrut) ||
+      !Array.isArray(parsed.coutsBrut)
+    ) {
+      return null;
+    }
+    const date = parsed.sauvegardeA ? new Date(parsed.sauvegardeA) : null;
+    const synchroA = date && !Number.isNaN(date.getTime()) ? date : null;
+    return {
+      donnees: {
+        index: [],
+        santeBrut: parsed.santeBrut,
+        journalBrut: [],
+        reglagesBrut: parsed.reglagesBrut,
+        telemetrieBrut: parsed.telemetrieBrut,
+        coutsBrut: parsed.coutsBrut,
+        reorgBrut: [],
+        actionsBrut: [],
+        copiloteBrut: [],
+        liensBrut: [],
+        signauxBrut: [],
+        entitesBrut: [],
+      },
+      synchroA,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function sauvegarderSnapshotEtat(donnees: DonneesEtat, horodatage: Date): void {
+  cacheEtatMemoire = { donnees, synchroA: horodatage };
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.removeItem(CLE_SNAPSHOT_HERITE);
+    if (Object.keys(google).includes('estConnecte') && typeof google.estConnecte === 'function' && !google.estConnecte()) {
+      return;
+    }
+    const snap: SnapshotSanteRapide = {
+      v: 1,
+      sauvegardeA: horodatage.toISOString(),
+      santeBrut: donnees.santeBrut,
+      reglagesBrut: donnees.reglagesBrut,
+      telemetrieBrut: donnees.telemetrieBrut,
+      coutsBrut: donnees.coutsBrut,
+    };
+    const json = JSON.stringify(snap);
+    if (json.length <= TAILLE_MAX_SNAPSHOT) {
+      sessionStorage.setItem(CLE_SANTE_RAPIDE, json);
+    } else {
+      sessionStorage.removeItem(CLE_SANTE_RAPIDE);
+    }
+  } catch {
+    /* quota dépassé ou stockage indisponible : ignoré sans casser l'app */
+  }
+}
+
+async function lireLot(plages: Array<{ onglet: string; plage: string }>): Promise<Record<string, string[][]>> {
+  // Vérifie par ownKeys pour ne pas déclencher le proxy Vitest des tests qui ne bouchent que `lirePlage`.
+  if (Object.keys(google).includes('lirePlagesEnLot') && typeof google.lirePlagesEnLot === 'function') {
+    return google.lirePlagesEnLot(plages);
+  }
+  const entrees = await Promise.all(
+    plages.map(async ({ onglet, plage }) => [`${onglet}!${plage}`, await google.lirePlage(onglet, plage)] as const),
+  );
+  return Object.fromEntries(entrees);
+}
+
+async function lireVague1(): Promise<Record<string, string[][]>> {
+  try {
+    return await lireLot(PLAGES_VAGUE_1);
+  } catch (e) {
+    // Si un onglet optionnel n'existe pas encore dans la Sheet (HTTP 400 sur batchGet),
+    // repli tolérant pour les onglets optionnels tout en propageant les pannes réelles.
+    if (!/Google API 400\b/.test(String(e))) throw e;
+    const entrees = await Promise.all(
+      PLAGES_VAGUE_1.map(async ({ onglet, plage }) => {
+        const cle = `${onglet}!${plage}`;
+        if (onglet === 'Santé') return [cle, await google.lirePlage(onglet, plage)] as const;
+        return [cle, await google.lirePlage(onglet, plage).catch(() => [] as string[][])] as const;
+      }),
+    );
+    return Object.fromEntries(entrees);
+  }
+}
+
 export function FournisseurEtat({ children }: { children: ReactNode }) {
-  const [donnees, setDonnees] = useState<DonneesEtat | null>(null);
+  const [snapshotInitial] = useState(lireSnapshotEtat);
+  const [donnees, setDonnees] = useState<DonneesEtat | null>(() => snapshotInitial?.donnees ?? null);
   const [erreur, setErreur] = useState('');
-  const [synchroA, setSynchroA] = useState<Date | null>(null);
+  const [synchroA, setSynchroA] = useState<Date | null>(() => snapshotInitial?.synchroA ?? null);
+  const [chargementComplet, setChargementComplet] = useState(false);
   const promesseEnCours = useRef<Promise<void> | null>(null);
   const forcerSuivant = useRef(false);
+  const estMonte = useRef(true);
+
+  useEffect(() => {
+    estMonte.current = true;
+    return () => { estMonte.current = false; };
+  }, []);
 
   const lireCycle = useCallback(async (forcerCourant: boolean) => {
     try {
       if (forcerCourant) {
-        viderCachePlages(); // relire VRAIMENT (le cache 60 s servirait la même photo)
+        google.viderCachePlages(); // relire VRAIMENT (le cache 60 s servirait la même photo)
         abonnesProgression.forEach((cb) => cb());
       }
-      const [index, sante, journal, reglages, telemetrie, couts, reorg, actions, copilote, liens, signaux, entites] = await Promise.all([
-        // Fenêtre OUVERTE (`A2:H`, sans borne haute) — JAMAIS `A2:H<N>` : l'Index est append-only
-        // (garde-fou §2) et le reset C28-33 y écrit DEUX lignes par fichier (`tri33|` puis `tri33p|`).
-        // Une borne de TÊTE fige l'app EN SILENCE dès qu'elle est franchie (zéro erreur, zéro log :
-        // Marc croirait le moteur arrêté). Repéré en revue le 2026-07-31, à ~4 600 fichiers du seuil.
-        lirePlage('Index', 'A2:H'),
-        lirePlage('Santé', 'A2:A'), // fenêtre OUVERTE, comme Index et Journal : `A2:A10` tenait à zéro
-        // marge (9 lignes écrites pour 9 lues) et la 10ᵉ aurait disparu EN SILENCE — le défaut
-        // exact déjà vécu côté connecteur MCP (retiré depuis) quand Santé est passée de 6 à 7 lignes (revue C28-99).
-        // MÊME piège que l'Index (ci-dessus) : le Journal est append-only avec rotation (le moteur
-        // supprime les PLUS VIEILLES au-delà de ~25 000). `A2:D5000` lisait donc les 5 000 lignes les
-        // plus ANCIENNES → « 0 erreur · 7 j » en vert alors que le moteur en accumule AUJOURD'HUI
-        // (revue de fond 2026-07-31). Fenêtre OUVERTE `A2:D` : les lignes récentes (en bas) sont vues.
-        // (Perf de la lecture entière : traitée en Vague 2 — ancrage en queue / compteur télémétrie.)
-        lirePlage('Journal', 'A2:D'),
-        // Onglets créés par le moteur au premier usage — absents = table vide, pas une erreur.
-        lirePlage('Réglages', 'A2:B2').catch(() => [] as string[][]),
-        lirePlage('Télémétrie', 'A2:D30').catch(() => [] as string[][]),
-        // Postes bornés par les opérations RÉELLES du tick (REGISTRE_OPERATIONS, ~40 au plus) —
-        // même fenêtre que Télémétrie, même raison (onglet créé au premier tick, absent ≠ erreur).
-        lirePlage('Coûts', 'A2:D40').catch(() => [] as string[][]),
-        lirePlage('Réorg', 'A2:H').catch(() => [] as string[][]),
-        lirePlage('Actions', 'A2:H').catch(() => [] as string[][]),
-        lirePlage('Copilote', 'A2:J').catch(() => [] as string[][]),
-        lirePlage('Liens', 'A2:H').catch(() => [] as string[][]),
-        lirePlage('Signaux', 'A2:L').catch(() => [] as string[][]),
-        lirePlage('Entités', 'A2:I').catch(() => [] as string[][]),
-      ]);
-      setDonnees({
-        index: etatCourantIndex(interpreterIndex(index)),
-        santeBrut: sante, journalBrut: journal,
-        reglagesBrut: reglages, telemetrieBrut: telemetrie, coutsBrut: couts,
+      const pVague1 = lireVague1();
+      const pVague2 = lireLot(PLAGES_VAGUE_2).then(
+        (val) => ({ ok: true as const, val }),
+        (err: unknown) => ({ ok: false as const, err }),
+      );
+
+      const v1 = await pVague1;
+      if (!estMonte.current) return;
+      const sante = v1['Santé!A2:A'] ?? [];
+      const reglages = v1['Réglages!A2:B2'] ?? [];
+      const telemetrie = v1['Télémétrie!A2:D30'] ?? [];
+      const couts = v1['Coûts!A2:D40'] ?? [];
+      const copilote = v1['Copilote!A2:J'] ?? [];
+      const signaux = v1['Signaux!A2:L'] ?? [];
+      const entites = v1['Entités!A2:I'] ?? [];
+      const actions = v1['Actions!A2:H'] ?? [];
+      const liens = v1['Liens!A2:H'] ?? [];
+      const reorg = v1['Réorg!A2:H'] ?? [];
+
+      // Vague 1 : publication immédiate sans attendre Index ni Journal.
+      setDonnees((prec) => ({
+        index: prec?.index ?? [],
+        santeBrut: sante,
+        journalBrut: prec?.journalBrut ?? [],
+        reglagesBrut: reglages,
+        telemetrieBrut: telemetrie,
+        coutsBrut: couts,
         reorgBrut: reorg,
         actionsBrut: actions,
         copiloteBrut: copilote,
         liensBrut: liens,
         signauxBrut: signaux,
         entitesBrut: entites,
-      });
+      }));
+
+      const res2 = await pVague2;
+      if (!estMonte.current) return;
+      if (!res2.ok) throw res2.err;
+      const v2 = res2.val;
+      const index = v2['Index!A2:H'] ?? [];
+      const journal = v2['Journal!A2:D'] ?? [];
+      const complet: DonneesEtat = {
+        index: etatCourantIndex(interpreterIndex(index)),
+        santeBrut: sante,
+        journalBrut: journal,
+        reglagesBrut: reglages,
+        telemetrieBrut: telemetrie,
+        coutsBrut: couts,
+        reorgBrut: reorg,
+        actionsBrut: actions,
+        copiloteBrut: copilote,
+        liensBrut: liens,
+        signauxBrut: signaux,
+        entitesBrut: entites,
+      };
+      const maintenant = new Date();
+      setDonnees(complet);
       setErreur('');
-      setSynchroA(new Date());
+      setSynchroA(maintenant);
+      setChargementComplet(true);
+      sauvegarderSnapshotEtat(complet, maintenant);
     } catch (e) {
       setErreur(String(e)); // les données PRÉCÉDENTES restent affichées (bandeau + Réessayer)
     }
@@ -134,7 +310,11 @@ export function FournisseurEtat({ children }: { children: ReactNode }) {
     return () => clearInterval(t);
   }, [rafraichir]);
 
-  return <Ctx.Provider value={{ donnees, erreur, synchroA, rafraichir }}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={{ donnees, erreur, synchroA, chargementComplet, rafraichir }}>
+      {children}
+    </Ctx.Provider>
+  );
 }
 
 /* ---------- Progression LIVE (C28-18) ---------- */
@@ -154,7 +334,7 @@ export function useProgressionLive(): LigneProgression[] {
     let vivant = true;
     const lire = async () => {
       try {
-        const brut = await lireProgressionLive();
+        const brut = await google.lireProgressionLive();
         if (vivant) setLignes(interpreterProgression(brut));
       } catch {
         /* silencieux : réessayé au poll suivant */

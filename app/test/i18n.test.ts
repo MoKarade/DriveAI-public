@@ -287,6 +287,22 @@ describe('i18n (FR / EN)', () => {
       expect(t(cle, 'en')).toContain('{n}');
     }
   });
+
+  it('les 7 clés Assistant UI épuré sont non vides en FR et EN', () => {
+    const clesAssistant: CleTexte[] = [
+      'assistantPiluleAFaire',
+      'assistantPiluleRegles',
+      'assistantPiluleActivite',
+      'assistantIntro',
+      'assistantMiniAppAgrandir',
+      'assistantMiniAppReduire',
+      'assistantNouvelleConv',
+    ];
+    for (const cle of clesAssistant) {
+      expect(t(cle, 'fr').trim().length, `fr.${cle}`).toBeGreaterThan(0);
+      expect(t(cle, 'en').trim().length, `en.${cle}`).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('i18n — gardes localStorage (GAP-3)', () => {

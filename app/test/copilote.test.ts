@@ -69,6 +69,7 @@ const mockEtat = vi.hoisted(() => ({
     auto: opts.mode === 'basculer-auto',
     message: 'Règle mise à jour.',
   })),
+  demanderPassage: vi.fn(async () => 'Passage lancé.'),
 }));
 
 vi.mock('../src/etatGlobal', () => ({
@@ -88,6 +89,7 @@ vi.mock('../src/google', () => ({
   majChecklistCopilote: mockEtat.majChecklist,
   poserQuestionCopilote: mockEtat.poserQuestion,
   gererRegleCopilote: mockEtat.gererRegle,
+  demanderPassageMoteur: mockEtat.demanderPassage,
 }));
 
 import { Copilote } from '../src/vues/Copilote';
@@ -387,13 +389,20 @@ describe('Copilote.tsx — rendu DOM, filtres et bilinguisme FR/EN', () => {
 
     rerender(createElement(Copilote, { langue: 'fr', onAller }));
     expect(screen.getByRole('heading', { level: 1, name: 'Copilote' })).toBeDefined();
-    expect(screen.getByText('Actions utiles de la semaine')).toBeDefined();
-    expect(screen.getByText('Ce qui a bougé dans ton Drive')).toBeDefined();
-    expect(screen.getByText('Annulé')).toBeDefined();
+    // Par défaut : les 3 pilules sont fermées (Assistant seul au centre)
+    expect(screen.queryByText('Actions utiles de la semaine')).toBeNull();
+    expect(screen.queryByText('Ce qui a bougé dans ton Drive')).toBeNull();
 
-    // Navigation vers Documents
+    // Ouverture du panneau À faire -> synthèse semaine + navigation Documents
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
+    expect(screen.getByText('Actions utiles de la semaine')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /Ouvrir Documents/ }));
     expect(onAller).toHaveBeenCalledWith('documents');
+
+    // Ouverture du panneau Activité -> fil + filtres
+    fireEvent.click(screen.getByRole('button', { name: /Activité/ }));
+    expect(screen.getByText('Ce qui a bougé dans ton Drive')).toBeDefined();
+    expect(screen.getByText('Annulé')).toBeDefined();
 
     // Filtrage par Dossiers puis Apprentissages
     fireEvent.click(screen.getByRole('button', { name: 'Dossiers' }));
@@ -406,6 +415,7 @@ describe('Copilote.tsx — rendu DOM, filtres et bilinguisme FR/EN', () => {
     // Traduction EN
     rerender(createElement(Copilote, { langue: 'en', onAller }));
     expect(screen.getByRole('heading', { level: 1, name: 'Copilot' })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /To do/ }));
     expect(screen.getByText('Useful actions this week')).toBeDefined();
   });
 
@@ -420,6 +430,7 @@ describe('Copilote.tsx — rendu DOM, filtres et bilinguisme FR/EN', () => {
       actionsBrut: [],
     };
     const { rerender } = render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /Activité/ }));
     expect(screen.getByText('Une correction seule')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Dossiers' }));
     expect(screen.getByText('Aucun mouvement pour ce filtre.')).toBeDefined();
@@ -459,7 +470,9 @@ describe('Copilote.tsx — rendu DOM, filtres et bilinguisme FR/EN', () => {
     };
 
     render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     expect(screen.getByText('80')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /Activité/ }));
     expect(screen.getByText('50')).toBeDefined();
     expect(document.querySelectorAll('.copilote-vue .lignes .ligne')).toHaveLength(50);
   });
@@ -515,6 +528,7 @@ describe('copilote.ts & Copilote.tsx — cartes proactives & démarches (Lot 2B)
       ],
     };
     render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     expect(screen.getByText('Propositions et démarches')).toBeDefined();
     expect(screen.getByText('Permis.pdf')).toBeDefined();
     expect(screen.getByText(/2 doc\(s\) · 1 courriel\(s\) · 2026-09-01/)).toBeDefined();
@@ -621,6 +635,7 @@ describe('copilote.ts & Copilote.tsx — Signaux, factures & argent oublié (Lot
     };
 
     render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     expect(screen.getByText('Expirations & pièces manquantes')).toBeDefined();
     expect(screen.getByText('Factures & abonnements')).toBeDefined();
     expect(screen.getByText('Argent à récupérer')).toBeDefined();
@@ -634,6 +649,7 @@ describe('copilote.ts & Copilote.tsx — Signaux, factures & argent oublié (Lot
     cleanup();
     mockEtat.donnees = { index: [], santeBrut: [], journalBrut: [], reglagesBrut: [], telemetrieBrut: [], coutsBrut: [], actionsBrut: [] };
     render(createElement(Copilote, { langue: 'en', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /To do/ }));
     expect(screen.getByText('Expirations & missing documents')).toBeDefined();
     expect(screen.getByText('Bills & subscriptions')).toBeDefined();
     expect(screen.getByText('Money to recover')).toBeDefined();
@@ -778,6 +794,7 @@ describe('copilote.ts & Copilote.tsx — Signaux, factures & argent oublié (Lot
     };
 
     const { rerender } = render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     expect(screen.getByText('Échéance permis DOM')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Ignorer' }));
     await vi.waitFor(() => expect(mockEtat.executer).toHaveBeenCalledWith('c-exp-dom', 'ignorer'));
@@ -811,6 +828,7 @@ describe('copilote.ts & Copilote.tsx — Signaux, factures & argent oublié (Lot
     };
 
     render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     expect(screen.queryByText(`Passeport Ignoré (${d15})`)).toBeNull();
     expect(screen.queryByText(`Magasin Clôturé (${d5})`)).toBeNull();
     expect(screen.queryByText('Clinique Ignorée')).toBeNull();
@@ -940,17 +958,39 @@ describe('copilote.ts & Copilote.tsx — Lot 4B-2 (Fiches 360°, Checklists, Pac
       ],
     };
 
-    const { rerender } = render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
-    expect(screen.getByText('Priorités de la semaine')).toBeDefined();
+    const onAller = vi.fn();
+    const { rerender } = render(createElement(Copilote, { langue: 'fr', onAller }));
 
-    // #18 Question IA
+    // #18 Assistant par défaut : puces rapides + question IA multi-tours + sources Drive + actions 1-clic
+    fireEvent.click(screen.getByRole('button', { name: 'Dashboard' }));
+    expect(screen.getByRole('region', { name: 'Tableau de bord DriveAI' })).toBeDefined();
+
     const champQ = screen.getByPlaceholderText('Poser une question sur vos documents…');
     fireEvent.change(champQ, { target: { value: 'Où est mon bail ?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Demander' }));
     await vi.waitFor(() => expect(screen.getByText('Réponse pour : Où est mon bail ?')).toBeDefined());
-    expect(mockEtat.poserQuestion).toHaveBeenCalledWith('Où est mon bail ?');
+    expect(mockEtat.poserQuestion).toHaveBeenCalledWith('Où est mon bail ?', expect.any(Array));
     expect(screen.getByRole('link', { name: /Bail\.pdf/ })).toBeDefined();
     expect(screen.queryByRole('link', { name: /Lien suspect/ })).toBeNull();
+
+    // Navigation 1-clic depuis une action proposée dans la bulle
+    fireEvent.click(screen.getAllByRole('button', { name: 'Voir Documents' })[0]!);
+    expect(onAller).toHaveBeenCalledWith('documents');
+
+    // Vérification erreur WebApp sur question
+    mockEtat.poserQuestion.mockRejectedValueOnce(new Error('Quota atteint'));
+    fireEvent.change(champQ, { target: { value: 'Autre question documentaire ?' } });
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Demander' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Demander' }));
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+
+    // Effacer la conversation
+    fireEvent.click(screen.getByRole('button', { name: 'Effacer' }));
+    expect(screen.queryByText('Réponse pour : Où est mon bail ?')).toBeNull();
+
+    // Panneau À faire : priorités, Checklists + Pack 1-clic, Fiches 360° (incl. Immigration/Anna RO)
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
+    expect(screen.getByText('Priorités de la semaine')).toBeDefined();
 
     // #13 & #15 Checklist + Pack 1-clic
     const cb = screen.getByRole('checkbox', { name: /Assurance habitation/ });
@@ -970,7 +1010,8 @@ describe('copilote.ts & Copilote.tsx — Lot 4B-2 (Fiches 360°, Checklists, Pac
     fireEvent.click(screen.getByRole('tab', { name: /Anna/ }));
     expect(screen.getByText('2026-07-04_Note_Anna.pdf')).toBeDefined();
 
-    // #19 Règles : créer, basculer auto, supprimer ; reg-imm ne propose pas Mode auto
+    // Panneau Règles : créer, basculer auto, supprimer ; reg-imm ne propose pas Mode auto
+    fireEvent.click(screen.getByRole('button', { name: /Règles/ }));
     const champR = screen.getByPlaceholderText('Ex. : classer les factures Gaz dans Finances');
     fireEvent.change(champR, { target: { value: 'Classer factures eau dans Finances' } });
     await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Ajouter' }) as HTMLButtonElement).disabled).toBe(false));
@@ -985,15 +1026,52 @@ describe('copilote.ts & Copilote.tsx — Lot 4B-2 (Fiches 360°, Checklists, Pac
     fireEvent.click(screen.getAllByRole('button', { name: 'Supprimer' })[0]!);
     await vi.waitFor(() => expect(screen.queryByText('Classer factures eau dans Finances')).toBeNull());
 
-    // Vérification erreur WebApp sur question
-    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Demander' }) as HTMLButtonElement).disabled).toBe(false));
-    mockEtat.poserQuestion.mockRejectedValueOnce(new Error('Quota atteint'));
-    fireEvent.click(screen.getByRole('button', { name: 'Demander' }));
-    await vi.waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
-
-    rerender(createElement(Copilote, { langue: 'en', onAller: () => {} }));
-    expect(screen.getByText('360° subject sheets')).toBeDefined();
+    rerender(createElement(Copilote, { langue: 'en', onAller }));
     expect(screen.getByText('1-sentence rules')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /To do/ }));
+    expect(screen.getByText('360° subject sheets')).toBeDefined();
+  });
+
+  it('exécute les actions assistant (lancer-passage, executer-carte + annuler, creer-pack, creer-regle)', async () => {
+    mockEtat.donnees = {
+      index: [], santeBrut: [], journalBrut: [], reglagesBrut: [], telemetrieBrut: [], coutsBrut: [], actionsBrut: [],
+      copiloteBrut: [
+        ['c-cas', '2026-07-06', 'carte', 'cascade', '02 · Finances', '02 · Finances', 'Regrouper factures', '{"ids":["f1"]}', 'proposé', '0'],
+      ],
+    };
+    mockEtat.poserQuestion.mockResolvedValueOnce({
+      ok: true,
+      reponse: 'Actions prêtes.',
+      llmUtilise: true,
+      sources: [],
+      actions: [
+        { type: 'lancer-passage', libelle: 'Lancer un passage', params: {} },
+        { type: 'executer-carte', libelle: 'Exécuter regroupement', params: { id: 'c-cas', decision: 'executer' } },
+        { type: 'creer-pack', libelle: 'Pack Impôts', params: { pack: 'impots', fileIds: ['f1'], titre: 'Impôts' } },
+        { type: 'creer-regle', libelle: 'Règle Hydro', params: { phrase: 'Classer Hydro dans Finances' } },
+      ],
+    } as never);
+
+    render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    const champQ = screen.getByPlaceholderText('Poser une question sur vos documents…');
+    fireEvent.change(champQ, { target: { value: 'Que faire maintenant ?' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Demander' }));
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Lancer un passage' })).toBeDefined());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lancer un passage' }));
+    await vi.waitFor(() => expect(mockEtat.demanderPassage).toHaveBeenCalled());
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Exécuter regroupement' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exécuter regroupement' }));
+    await vi.waitFor(() => expect(mockEtat.executer).toHaveBeenCalledWith('c-cas', 'executer'));
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Pack Impôts' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pack Impôts' }));
+    await vi.waitFor(() => expect(mockEtat.creerPack).toHaveBeenCalledWith({ pack: 'impots', fileIds: ['f1'], titre: 'Impôts' }));
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Règle Hydro' }) as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Règle Hydro' }));
+    await vi.waitFor(() => expect(mockEtat.gererRegle).toHaveBeenCalledWith({ mode: 'creer', phrase: 'Classer Hydro dans Finances' }));
   });
 
   it('corrige les 5 régressions R2 (isolation 04/Anna, zoneProtegee règles, Logement vs Véhicule, fileIds changement-vie, slice actions)', async () => {
@@ -1076,6 +1154,7 @@ describe('copilote.ts & Copilote.tsx — Lot 4B-2 (Fiches 360°, Checklists, Pac
       ],
     };
     render(createElement(Copilote, { langue: 'fr', onAller: () => {} }));
+    fireEvent.click(screen.getByRole('button', { name: /À faire/ }));
     const btnsPack = screen.getAllByRole('button', { name: /Créer le pack 1-clic/ });
     // Seul chg-ok (et non chg-vide) expose le bouton Pack (+ 1 fiche active dans Fiche360 = 2 au total, jamais 3)
     expect(btnsPack).toHaveLength(2);

@@ -1098,11 +1098,11 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
 
       const { container } = render(createElement(Etat, { langue: 'fr' }));
 
-      // Épuration : ni Maintenance Drive ni ancienne campagne désactivée ; carte explicative présente
+      // Épuration : ni Maintenance Drive, ni ancienne campagne désactivée, ni gros bloc explicatif
       expect(screen.queryByText('Maintenance Drive')).toBeNull();
       expect(screen.queryByText('Ancienne consolidation arrêtée')).toBeNull();
       expect(screen.getByText('En cours maintenant')).toBeDefined();
-      expect(screen.getByRole('region', { name: 'Comment DriveAI classe et trie' })).toBeDefined();
+      expect(screen.queryByRole('region', { name: 'Comment DriveAI classe et trie' })).toBeNull();
 
       // 3 tuiles principales
       expect(container.querySelectorAll('.tuiles-3 .tuile')).toHaveLength(3);
@@ -1114,10 +1114,9 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(within(regionAlertes).queryByText('Résumé hub (widget)')).toBeNull();
       expect(within(regionAlertes).queryByText(/MàJ résumé hub impossible/)).toBeNull();
 
-      // P0-4 : compteur quotidien mesuré d'archives + note mesurée
+      // P0-4 : compteur quotidien mesuré d'archives
       expect(screen.getByText('Fils archivés aujourd’hui')).toBeDefined();
       expect(screen.getByText('18')).toBeDefined();
-      expect(screen.getByText(/Compteur quotidien mesuré à l’exécution du tri/)).toBeDefined();
 
       // Section Avancé complètement retirée
       expect(container.querySelector('details.avance')).toBeNull();
@@ -1144,16 +1143,15 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
         ],
       });
       const { container, rerender } = render(createElement(Etat, { langue: 'fr' }));
-      expect(screen.getByText(/ne sont pas comptés séparément dans l’Index/)).toBeDefined();
       const carteStats = screen.getByText('Fils archivés aujourd’hui').closest('.statut-cellule')!;
       expect(carteStats.textContent).toContain('—');
       expect(container.textContent).not.toContain('NaN');
       expect(container.textContent).not.toContain('Infinity');
 
-      // Télémétrie totalement vide : pas de bloc Quota Gmail du jour
+      // Télémétrie totalement vide : pas de bloc Tri Gmail aujourd'hui
       mockEtat.donnees = donneesBase({ telemetrieBrut: [] });
       rerender(createElement(Etat, { langue: 'fr' }));
-      expect(screen.queryByText('Quota Gmail du jour')).toBeNull();
+      expect(screen.queryByText('Tri Gmail aujourd’hui')).toBeNull();
     });
 
     it('refonte État : Rafraîchir (succès & erreur), Lancer un passage, bandeau héros sans clic pour le détail et raccourcis À revoir', async () => {
@@ -1182,7 +1180,8 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(bandeau.textContent).not.toContain('clic pour le détail');
       expect(bandeau.textContent).toMatch(/il y a \d+ j/);
 
-      // Boutons d'accès rapide dans À revoir -> Aujourd'hui et Documents
+      // Boutons d'accès rapide dans À revoir (replié par défaut) -> Aujourd'hui et Documents
+      fireEvent.click(screen.getByText(/À revoir ·/));
       fireEvent.click(screen.getByRole('button', { name: 'Voir Aujourd’hui' }));
       expect(onAller).toHaveBeenCalledWith('aujourdhui');
       fireEvent.click(screen.getByRole('button', { name: 'Ouvrir Documents' }));
@@ -1271,7 +1270,6 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
 
       expect(screen.getAllByText('Temps Google aujourd’hui').length).toBeGreaterThanOrEqual(2);
       expect(screen.getAllByText(/78,5 \/ 90 min/).length).toBeGreaterThanOrEqual(1);
-      expect(screen.getByText(/dont 60 min rangement/)).toBeDefined();
       const regionAlertes = screen.getByRole('region', { name: 'Points d’attention' });
       expect(within(regionAlertes).getByText(/Plafond quotidien Google proche/)).toBeDefined();
       expect(within(regionAlertes).getByText(/moteur n’a pas répondu depuis plus d’une heure/i)).toBeDefined();
@@ -1358,25 +1356,27 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
         ],
       });
 
-      render(createElement(Etat, { langue: 'fr' }));
-      const regionActions = screen.getByRole('region', { name: 'Actions récentes' });
-      expect(within(regionActions).getByText('2026-11-23_Reçu_Exemple.pdf')).toBeDefined();
-      expect(within(regionActions).getByText('Voyages')).toBeDefined();
-      expect(within(regionActions).getAllByRole('button', { name: /^Annuler —/ })).toHaveLength(2);
+      const { container } = render(createElement(Etat, { langue: 'fr' }));
+      const detailsActions = container.querySelector('details[aria-label="Actions récentes"]') as HTMLElement;
+      expect(detailsActions).toBeTruthy();
+      fireEvent.click(within(detailsActions).getByText(/Actions récentes · 3/));
+      expect(within(detailsActions).getByText('2026-11-23_Reçu_Exemple.pdf')).toBeDefined();
+      expect(within(detailsActions).getByText('Voyages')).toBeDefined();
+      expect(within(detailsActions).getAllByRole('button', { name: /^Annuler —/ })).toHaveLength(2);
 
       await act(async () => {
-        fireEvent.click(within(regionActions).getByRole('button', { name: 'Annuler — 2026-11-23_Reçu_Exemple.pdf' }));
+        fireEvent.click(within(detailsActions).getByRole('button', { name: 'Annuler — 2026-11-23_Reçu_Exemple.pdf' }));
       });
       expect(spies.annulerActionMoteur).toHaveBeenCalledWith('act-dep001');
-      expect(within(regionActions).getByRole('status').textContent).toContain('Action annulée.');
-      expect(within(regionActions).getAllByRole('button', { name: /^Annuler —/ })).toHaveLength(1);
+      expect(within(detailsActions).getByRole('status').textContent).toContain('Action annulée.');
+      expect(within(detailsActions).getAllByRole('button', { name: /^Annuler —/ })).toHaveLength(1);
       expect(mockEtat.rafraichir).toHaveBeenCalledWith(true);
 
       spies.annulerActionMoteur.mockRejectedValueOnce(new Error('Web app 503'));
       await act(async () => {
-        fireEvent.click(within(regionActions).getByRole('button', { name: 'Annuler — nouveau.pdf' }));
+        fireEvent.click(within(detailsActions).getByRole('button', { name: 'Annuler — nouveau.pdf' }));
       });
-      expect(within(regionActions).getByRole('alert').textContent).toContain('Web app 503');
+      expect(within(detailsActions).getByRole('alert').textContent).toContain('Web app 503');
     });
   });
 
