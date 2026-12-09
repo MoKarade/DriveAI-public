@@ -23,8 +23,8 @@ var CONFIG = {
   LLM_OCR_MAX_CARS: 4000,                // troncature de l'extrait envoyé au LLM (coût)
   // GEMINI (ADR-0073). Fournisseur choisi par le NOM du modèle ci-dessus (`gemini-…` = Google via `Gemini.gs`) :
   // l'étape 4 ne change AUCUN modèle, la bascule est l'étape 5. PETIT = tri, mini-check ; GRAND = 2 passes, escalade.
-  GEMINI_MODELE_PETIT: 'gemini-3.5-flash-lite', // « Stable », page des modèles relevée le 05/11/2026
-  GEMINI_MODELE_GRAND: 'gemini-3.8-flash',      // « New », le Flash le plus capable, même relevé
+  GEMINI_MODELE_PETIT: 'gemini-3.5-flash-lite', // « Stable », page des modèles relevée le 09/12/2026
+  GEMINI_MODELE_GRAND: 'gemini-4-hydrogen',     // « Stable » (Gemini 4), rapide & agentique 1M, relevé le 09/12/2026
   GEMINI_THINKING_LEVEL: 'low',           // thinkingConfig.thinkingLevel ; refusé par l'API → rejeu sans ; '' = non envoyé
   GEMINI_MARGE_SORTIE: 2048,              // la réflexion se paie sur maxOutputTokens ; non facturée si inutilisée
   // Export texte d'un fichier Google natif (R3). Le hash de doublon porte sur le texte ENTIER
@@ -73,6 +73,9 @@ var CONFIG = {
     // Génération 5.5 : les SEULS modèles appelés aujourd'hui (écriture de cache = ×1,25 l'entrée).
     haiku55_in: 0.1, haiku55_out: 0.5, haiku55_cw: 0.125, haiku55_cr: 0.01,
     sonnet55_in: 2, sonnet55_out: 10, sonnet55_cw: 2.5, sonnet55_cr: 0.1,
+    // Gemini 4 Hydrogen (dernier modèle Gemini 4 rapide/agentique, page des tarifs relevée le 09/12/2026) :
+    // 1,50 $ / 7,50 $, cache implicite 0,075 $, aucune écriture facturée (`cw` = 0).
+    gemini4h_in: 1.5, gemini4h_out: 7.5, gemini4h_cw: 0, gemini4h_cr: 0.075,
     // Gemini (ADR-0073), palier PAYANT, page des tarifs relevée le 2026-11-05. ⚠️ 3.8 Flash : 0,75 $ / 3,75 $
     // (cache lu 0,075 $) JUSQU'AU 31/12/2026, puis 1,50 $ / 7,50 $ / 0,15 $ dès le 01/01/2027 (`test/gemini.test.js`
     // rougit ce jour-là). Réflexion facturée en sortie ; cache implicite, aucune écriture facturée (`cw` = 0).
@@ -338,7 +341,7 @@ var CONFIG = {
   // ADR-0075 (étape 6 de l'ADR-0074) : le tri lit le SUJET ET LE CORPS et décide « à traiter » lui-même, en UN appel.
   // Allumé en 6b (2026-11-06, verdict de l'audit sur fils réels lu sur DriveAI#890) : le drapeau `TRI_SUJET_CORPS`
   // et l'analyse d'importance séparée (`Intentions.gs`, étape `intentions`) sont retirés ; `TRI_REGLES_VERSION` = r3.
-  LLM_MAX_TOKENS_TRI: 300,                // JSON {categorie, suspect, aTraiter} — relevé de 120 à 300 : claude-haiku-5-5 tronquait la réponse
+  LLM_MAX_TOKENS_TRI: 600,                // JSON enrichi {categorie, suspect, aTraiter, resume, nouveau_libelle, echeance} — relevé 300→600 (évite max_tokens sur claude-haiku-5-5)
   // ADR-0081 (vague 2) : escalade vers le modèle complexe (LLM_MODELE_FALLBACK) en cas de doute sur la catégorie.
   TRI_ESCALADE_ACTIF: true,               // active l'escalade Sonnet quand catégorie = null (hors suspect, coupée au frein)
   TRI_ESCALADE_MAX_PAR_RUN: 5,            // borne temps et coût des escalades tri par tick

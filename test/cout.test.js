@@ -48,7 +48,7 @@ test('usageRunSnapshot_ : copie (jamais la référence), zéro si aucun run en c
     { hin: 0, hout: 0, hcw: 0, hcr: 0, sin: 0, sout: 0, scw: 0, scr: 0,
       s5in: 0, s5out: 0, s5cw: 0, s5cr: 0,
       h55in: 0, h55out: 0, h55cw: 0, h55cr: 0, s55in: 0, s55out: 0, s55cw: 0, s55cr: 0,
-      g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, appels: 0 });
+      g38in: 0, g38out: 0, g38cw: 0, g38cr: 0, gl35in: 0, gl35out: 0, gl35cw: 0, gl35cr: 0, g4hin: 0, g4hout: 0, g4hcw: 0, g4hcr: 0, appels: 0 });
   c.reinitialiserUsage_();
   c.enregistrerUsage_('claude-sonnet-4-6', { input_tokens: 100, output_tokens: 20 });
   const s1 = c.usageRunSnapshot_();
