@@ -56,30 +56,36 @@ describe('Etat.tsx — affichage clair de l’état (P0-2, P0-4, P2-2) sans donn
     mockEtat.progression = interpreterProgression(plageMock('Progression', 'A2:M'));
   });
 
-  it('état sain mocké (FR & EN) : expose Compte LLM, Tri Gmail, dernière passe, erreurs 7j, file À revoir, P0-4 et sans Avancé', () => {
+  it('état sain mocké (FR & EN) : bandeau unique, tuiles KPI, plafonds, classement & tri, details repliés, sans blocs verbeux', () => {
     const htmlFr = renderToStaticMarkup(createElement(Etat, { langue: 'fr' }));
 
     expect(htmlFr).not.toContain('État du moteur inconnu');
     expect(htmlFr).toContain('2026-07-06 14:12');
-    expect(htmlFr).toContain('Compte LLM');
-    expect(htmlFr).toContain('Actif');
-    expect(htmlFr).toContain('Tri Gmail');
-    expect(htmlFr).toContain('Normal');
-    expect(htmlFr).toContain('Erreurs · 7 jours');
-    expect(htmlFr).toContain('À revoir');
+    expect(htmlFr).toContain('Compte LLM · Actif');
+    expect(htmlFr).toContain('Tri Gmail · Normal');
+    expect(htmlFr).toContain('Erreurs · 7 jours · 0');
+    expect(htmlFr).toContain('Plafonds &amp; quotas');
+    expect(htmlFr).toContain('Suivi des classements');
+    expect(htmlFr).toContain('À revoir ·');
+    expect(htmlFr).toContain('Actions récentes ·');
     expect(htmlFr).toContain('En cours maintenant');
-    expect(htmlFr).not.toContain('Maintenance Drive');
-    expect(htmlFr).toContain('Comment DriveAI classe et trie');
-    expect(htmlFr).toContain('Drive — classement des documents');
-    expect(htmlFr).toContain('Toute facture ou reçu payé va en 02 · Finances');
-    expect(htmlFr).toContain('00 · Raccourcis, restic-pc, univers');
-    expect(htmlFr).toContain('aucun mot de passe ou secret en clair');
-    expect(htmlFr).toContain('Gmail — tri des courriels');
-    expect(htmlFr).toContain('Appels LLM ce mois');
-    expect(htmlFr).toContain('Frein campagnes');
     expect(htmlFr).toContain('Fils archivés aujourd’hui');
     expect(htmlFr).toContain('18');
-    expect(htmlFr).toContain('Compteur quotidien mesuré à l’exécution du tri');
+    // Blocs redondants / verbeux supprimés et <details> repliés par défaut
+    expect(htmlFr).not.toContain('<details class="carte" open');
+    expect(htmlFr).not.toContain('Maintenance Drive');
+    expect(htmlFr).not.toContain('Comment DriveAI classe et trie');
+    expect(htmlFr).not.toContain('Drive — classement des documents');
+    expect(htmlFr).not.toContain('Gmail — tri des courriels');
+    expect(htmlFr).not.toContain('Appels LLM ce mois');
+    expect(htmlFr).not.toContain('Frein campagnes');
+    expect(htmlFr).not.toContain('Compteur quotidien mesuré');
+    expect(htmlFr).not.toContain('note-archivage');
+    expect(htmlFr).not.toContain('pause fond à 78 min');
+    expect(htmlFr).not.toContain('frein à');
+    expect(htmlFr).not.toContain('gf-page-sous-titre');
+    expect(htmlFr).not.toContain('gf-quote-badge');
+    expect(htmlFr).toContain('Points d’attention');
     expect(htmlFr).not.toContain('class="avance"');
     expect(htmlFr).not.toContain('Campagnes en cours');
     expect(htmlFr).not.toContain('Quota Gmail du jour');
@@ -98,16 +104,38 @@ describe('Etat.tsx — affichage clair de l’état (P0-2, P0-4, P2-2) sans donn
 
     // Parité EN
     const htmlEn = renderToStaticMarkup(createElement(Etat, { langue: 'en' }));
-    expect(htmlEn).toContain('LLM account');
-    expect(htmlEn).toContain('Gmail sorting');
-    expect(htmlEn).toContain('Needs review');
-    expect(htmlEn).toContain('Every invoice or paid receipt goes to 02 · Finances');
-    expect(htmlEn).toContain('00 · Raccourcis, restic-pc, univers');
-    expect(htmlEn).toContain('no plaintext passwords or secrets');
+    expect(htmlEn).toContain('LLM account · Active');
+    expect(htmlEn).toContain('Gmail sorting · Normal');
+    expect(htmlEn).toContain('Needs review ·');
+    expect(htmlEn).toContain('Recent actions ·');
     expect(htmlEn).toContain('Threads archived today');
-    expect(htmlEn).toContain('How DriveAI files and sorts');
+    expect(htmlEn).not.toContain('How DriveAI files and sorts');
     expect(htmlEn).not.toContain('Drive maintenance');
     expect(htmlEn).not.toContain('class="avance"');
+
+    // Sans alerte active ni erreur : le bloc Points d'attention est totalement masqué
+    const dSain = donneesMockCompletes();
+    const maintenant = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const passeOk = `${maintenant.getFullYear()}-${pad(maintenant.getMonth() + 1)}-${pad(maintenant.getDate())} ${pad(maintenant.getHours())}:${pad(maintenant.getMinutes())}`;
+    dSain.santeBrut = [
+      [`Dernier passage OK : ${passeOk}`],
+      ['Compte LLM : actif'],
+      ['Tri Gmail : ✅ normal'],
+    ];
+    dSain.telemetrieBrut = [['llm_cout_mois', '2.50', '$', '']];
+    dSain.journalBrut = [];
+    dSain.reorgBrut = [];
+    dSain.actionsBrut = [
+      ['act-dep001', '2026-12-09 14:00:00', 'drive-deplacer', 'F1', '{"parentId":"A","nom":"a.pdf"}', '{"parentId":"B","nom":"b.pdf"}', 'appliqué', 'Classement'],
+    ];
+    mockEtat.donnees = dSain;
+    mockEtat.progression = [];
+    const htmlSansAlerte = renderToStaticMarkup(createElement(Etat, { langue: 'fr' }));
+    expect(htmlSansAlerte).not.toContain('Points d’attention');
+    expect(htmlSansAlerte).toContain('Actions récentes · 1');
+    expect(htmlSansAlerte).toContain('Annuler — b.pdf');
+    expect(htmlSansAlerte).not.toContain('réafficher');
   });
 
   it('état dégradé / panne : remonte Compte LLM en panne, Tri Gmail à l’arrêt et erreurs 7j (hors Hub)', () => {
@@ -148,7 +176,7 @@ describe('Etat.tsx — affichage clair de l’état (P0-2, P0-4, P2-2) sans donn
     expect(htmlVide).toContain('État du moteur inconnu');
     expect(htmlVide).toContain('Inconnu');
     expect(htmlVide).toContain('—');
-    expect(htmlVide).toContain('ne sont pas comptés séparément dans l’Index');
+    expect(htmlVide).not.toContain('ne sont pas comptés séparément');
     expect(htmlVide).not.toContain('0,00');
     expect(htmlVide).not.toContain('Réorganisation à valider');
 
@@ -160,7 +188,7 @@ describe('Etat.tsx — affichage clair de l’état (P0-2, P0-4, P2-2) sans donn
     ];
     mockEtat.donnees = d;
     const htmlSansP04 = renderToStaticMarkup(createElement(Etat, { langue: 'fr' }));
-    expect(htmlSansP04).toContain('ne sont pas comptés séparément dans l’Index');
+    expect(htmlSansP04).not.toContain('ne sont pas comptés séparément');
     expect(htmlSansP04).not.toContain('class="avance"');
   });
 
@@ -232,7 +260,7 @@ describe('Etat.tsx — affichage clair de l’état (P0-2, P0-4, P2-2) sans donn
     const html = renderToStaticMarkup(createElement(Etat, { langue: 'fr' }));
     expect(html).toContain('Actions réorg refusées');
     expect(html).toContain('Dossiers bloqués');
-    expect(html).toContain('Total relevé');
+    expect(html).not.toContain('Total relevé');
     expect(html).toContain('Erreur op');
     expect(html).toContain('Suspendue detail');
     expect(html).not.toContain('Résumé hub (widget)');

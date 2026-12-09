@@ -45,11 +45,34 @@ function accesRefuseDepuisUrl(): boolean {
   return new URLSearchParams(window.location.search).get('erreur') === 'acces_refuse';
 }
 
+function effacerCachesSessionApp(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem('driveai.config.v1');
+      sessionStorage.removeItem('driveai.etatSnapshot.v1');
+    }
+  } catch { /* stockage indisponible */ }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event('driveai:deconnexion'));
+  }
+}
+
+function configDejaHydratee(): boolean {
+  if (!estConnecte()) return false;
+  try {
+    const aCacheSession = typeof sessionStorage !== 'undefined' && Boolean(sessionStorage.getItem('driveai.config.v1'));
+    if (!aCacheSession && import.meta.env.VITE_E2E_MOCK !== 'true') return false;
+    return Boolean(lireConfig().spreadsheetId);
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [langue, setLangue] = useState<Langue>(langueCourante());
   const [theme, setTheme] = useState<ThemeApp>(() => initialiserTheme());
   const [connecte, setConnecte] = useState(estConnecte());
-  const [pret, setPret] = useState(false); // config serveur chargée (gate des vues)
+  const [pret, setPret] = useState(configDejaHydratee);
   const [accesRefuse] = useState(accesRefuseDepuisUrl);
   const [echecConnexion] = useState(() => motifEchecDepuisUrl(window.location.search));
   const [erreur, setErreur] = useState('');
@@ -60,10 +83,22 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- au montage uniquement
   }, []);
 
-  // Session vraiment morte (le rafraîchissement silencieux a échoué) → écran de connexion,
-  // au lieu de vues qui échouent en boucle. Un simple jeton d'une heure périmé ne passe plus ici.
+  // Session vraiment morte (le rafraîchissement silencieux a échoué) ou révocation détectée
+  // lors de la revalidation en arrière-plan de /api/config → retour sur l'écran de connexion.
   useEffect(() => {
-    abonnerSessionExpiree(() => setConnecte(false));
+    abonnerSessionExpiree(() => {
+      effacerCachesSessionApp();
+      setConnecte(false);
+    });
+    const surRevocation = () => {
+      seDeconnecter();
+      effacerCachesSessionApp();
+      setConnecte(false);
+      setPret(false);
+      setErreur(t('configIndisponible', langueCourante()));
+    };
+    window.addEventListener('driveai:config-revoquee', surRevocation);
+    return () => window.removeEventListener('driveai:config-revoquee', surRevocation);
   }, []);
 
   // Restauration SILENCIEUSE au chargement (C28-14) : le cookie HttpOnly de session (posé au
@@ -76,16 +111,19 @@ export function App() {
   }, []);
 
   // Config SERVEUR (C28-20, ADR-0021) : dès que la session existe, /api/config délivre l'ID de
-  // la Sheet et la web app — plus aucune saisie. Un échec (cookie mort entre-temps, variables
-  // Vercel incomplètes) ramène à l'écran de connexion avec l'explication, plutôt que des vues
-  // qui échoueraient en boucle.
+  // la Sheet et la web app (ou revalide en arrière-plan si déjà hydratée depuis sessionStorage).
   useEffect(() => {
     if (!connecte) { setPret(false); return; }
+    let actif = true;
     void chargerConfigServeur().then((ok) => {
+      if (!actif) return;
       if (ok) { brancherSentry(lireConfig().sentryDsn); setPret(true); return; }
+      effacerCachesSessionApp();
       setConnecte(false);
+      setPret(false);
       setErreur(t('configIndisponible', langueCourante()));
     });
+    return () => { actif = false; };
   }, [connecte]);
 
   function basculerLangue() {
@@ -102,6 +140,7 @@ export function App() {
 
   function deconnexion() {
     seDeconnecter();
+    effacerCachesSessionApp();
     setConnecte(false);
   }
 

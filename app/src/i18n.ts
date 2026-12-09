@@ -430,6 +430,13 @@ const TEXTES = {
     copiloteRegleCouper: 'Couper auto',
     copiloteRegleSuppr: 'Supprimer',
     copiloteRegleVal: '{n} val.',
+    assistantPiluleAFaire: 'À faire',
+    assistantPiluleRegles: 'Règles',
+    assistantPiluleActivite: 'Activité',
+    assistantIntro: 'Demande un dashboard, un graphique, une mini-app ou cherche dans tes documents.',
+    assistantMiniAppAgrandir: 'Agrandir',
+    assistantMiniAppReduire: 'Réduire',
+    assistantNouvelleConv: 'Effacer',
   },
   en: {
     /* ---- shell & sign-in ---- */
@@ -820,6 +827,13 @@ const TEXTES = {
     copiloteRegleCouper: 'Stop auto',
     copiloteRegleSuppr: 'Delete',
     copiloteRegleVal: '{n} val.',
+    assistantPiluleAFaire: 'To do',
+    assistantPiluleRegles: 'Rules',
+    assistantPiluleActivite: 'Activity',
+    assistantIntro: 'Ask for a dashboard, a chart, a mini-app, or search your documents.',
+    assistantMiniAppAgrandir: 'Expand',
+    assistantMiniAppReduire: 'Collapse',
+    assistantNouvelleConv: 'Clear',
   },
 } as const;
 

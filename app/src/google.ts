@@ -330,6 +330,59 @@ export async function lirePlage(onglet: string, plage: string): Promise<string[]
   return donnees;
 }
 
+/**
+ * Lit plusieurs plages Sheets en UN seul appel réseau (`values:batchGet`, `majorDimension=ROWS`).
+ * Partage et alimente `cachePlages` avec `lirePlage`. En `MODE_MOCK`, lit `plageMock` sans réseau.
+ */
+export async function lirePlagesEnLot(
+  plages: Array<{ onglet: string; plage: string }>,
+): Promise<Record<string, string[][]>> {
+  const resultat: Record<string, string[][]> = {};
+  if (plages.length === 0) return resultat;
+
+  const maintenant = Date.now();
+  const aLire: Array<{ onglet: string; plage: string; cle: string }> = [];
+  const vues = new Set<string>();
+
+  for (const { onglet, plage } of plages) {
+    const cle = `${onglet}!${plage}`;
+    if (vues.has(cle)) continue;
+    vues.add(cle);
+    const memo = cachePlages.get(cle);
+    if (memo && maintenant - memo.t < CACHE_MS) {
+      resultat[cle] = memo.donnees;
+    } else {
+      aLire.push({ onglet, plage, cle });
+    }
+  }
+
+  if (aLire.length === 0) return resultat;
+
+  if (MODE_MOCK) {
+    for (const { onglet, plage, cle } of aLire) {
+      const donnees = plageMock(onglet, plage);
+      cachePlages.set(cle, { t: Date.now(), donnees });
+      resultat[cle] = donnees;
+    }
+    return resultat;
+  }
+
+  const { spreadsheetId } = lireConfig();
+  const params = aLire
+    .map(({ onglet, plage }) => `ranges=${encodeURIComponent(`'${onglet}'!${plage}`)}`)
+    .join('&');
+  const r = await api<{ valueRanges?: Array<{ values?: string[][] }> }>(
+    `${SHEETS}/${spreadsheetId}/values:batchGet?${params}&majorDimension=ROWS`,
+  );
+  const horodatage = Date.now();
+  aLire.forEach(({ cle }, i) => {
+    const donnees = r.valueRanges?.[i]?.values ?? [];
+    cachePlages.set(cle, { t: horodatage, donnees });
+    resultat[cle] = donnees;
+  });
+  return resultat;
+}
+
 async function lirePlageDirecte(onglet: string, plage: string): Promise<string[][]> {
   if (MODE_MOCK) return plageMock(onglet, plage);
   const { spreadsheetId } = lireConfig();
@@ -1183,7 +1236,64 @@ export async function executerDecisionCopilote(id: string, decision: DecisionCop
 
 export interface ReponseCopilotePack { ok: boolean; dossierId?: string; dossierUrl?: string; nbRaccourcis?: number; message?: string; erreur?: string }
 export interface ReponseCopiloteChecklist { ok: boolean; checklistId?: string; statut?: 'actif' | 'terminé'; message?: string; erreur?: string }
-export interface ReponseCopiloteQuestion { ok: boolean; reponse?: string; llmUtilise?: boolean; sources?: Array<{ nom: string; lien: string; fileId?: string; chemin?: string }>; erreur?: string }
+export interface TourHistoriqueAssistant {
+  role: 'user' | 'assistant';
+  texte: string;
+}
+
+export type VisuelAssistant =
+  | {
+      type: 'graphique';
+      titre: string;
+      sousTitre?: string;
+      variante: 'barre' | 'barre-h' | 'ligne' | 'anneau';
+      unite?: string;
+      series: Array<{ label: string; valeur: number; ton?: 'accent' | 'ok' | 'attn' | 'crit' | 'neutre' }>;
+    }
+  | {
+      type: 'dashboard';
+      titre: string;
+      sousTitre?: string;
+      kpis: Array<{ label: string; valeur: string; detail?: string; ton?: 'accent' | 'ok' | 'attn' | 'crit' | 'neutre' }>;
+      graphique?: {
+        titre: string;
+        variante: 'barre' | 'barre-h' | 'ligne' | 'anneau';
+        unite?: string;
+        series: Array<{ label: string; valeur: number; ton?: 'accent' | 'ok' | 'attn' | 'crit' | 'neutre' }>;
+      };
+      tableau?: { colonnes: string[]; lignes: string[][] };
+    }
+  | {
+      type: 'tableau';
+      titre: string;
+      sousTitre?: string;
+      colonnes: string[];
+      lignes: string[][];
+    }
+  | {
+      type: 'mini-app';
+      titre: string;
+      description?: string;
+      html: string;
+    };
+
+export interface ActionProposeeAssistant {
+  type: 'creer-regle' | 'creer-pack' | 'lancer-passage' | 'executer-carte' | 'ouvrir-vue';
+  libelle: string;
+  params: Record<string, string | boolean | string[]>;
+}
+
+export interface ReponseCopiloteQuestion {
+  ok: boolean;
+  reponse?: string;
+  llmUtilise?: boolean;
+  modele?: string;
+  sources?: Array<{ nom: string; lien: string; fileId?: string; chemin?: string }>;
+  visuel?: VisuelAssistant | null;
+  actions?: ActionProposeeAssistant[];
+  erreur?: string;
+}
+
 export interface ReponseCopiloteRegle { ok: boolean; regleId?: string; auto?: boolean; message?: string; erreur?: string }
 async function postCopilote<T extends { ok: boolean; erreur?: string }>(action: string, corps: Record<string, unknown>): Promise<T> {
   const rep = await postWebApp<T>(action, corps, { rejouable: true });
@@ -1198,9 +1308,80 @@ export async function creerPackCopilote(opts: { pack: string; fileIds?: string[]
 export async function majChecklistCopilote(opts: { checklistId?: string; demarche?: string; item?: string; coche?: boolean }): Promise<ReponseCopiloteChecklist> {
   return MODE_MOCK ? { ok: true, checklistId: opts.checklistId || 'chk-mock', statut: opts.coche ? 'terminé' : 'actif', message: 'Checklist mise à jour.' } : postCopilote('copilote-checklist', opts);
 }
+
+function reponseCopiloteMock(question: string): ReponseCopiloteQuestion {
+  const q = question.toLowerCase();
+  if (/dashboard|tableau de bord/.test(q)) {
+    return {
+      ok: true,
+      reponse: 'Synthèse mock : 1 842 documents suivis, budget IA du mois à 16,42 $ et 2 remboursements à réclamer.',
+      llmUtilise: false,
+      modele: 'local',
+      sources: [
+        { nom: '2026-07-01_Facture_Hydro-Québec.pdf', lien: 'https://drive.google.com/file/d/f-001/view', fileId: 'f-001', chemin: '02 · Finances/2026' },
+      ],
+      visuel: {
+        type: 'dashboard',
+        titre: 'Synthèse DriveAI (aperçu)',
+        kpis: [
+          { label: 'Documents', valeur: '1 842', ton: 'accent' },
+          { label: 'Budget IA', valeur: '16,42 $', detail: 'cible 10 $', ton: 'attn' },
+          { label: 'À réclamer', valeur: '170 CAD', detail: '2 reçus', ton: 'ok' },
+        ],
+        graphique: {
+          titre: 'Coûts par poste',
+          variante: 'barre-h',
+          unite: '$',
+          series: [
+            { label: 'rattrapage-piece', valeur: 22.77, ton: 'attn' },
+            { label: 'reanalyse', valeur: 2.33, ton: 'accent' },
+            { label: 'intake-gmail', valeur: 0.41, ton: 'ok' },
+          ],
+        },
+      },
+      actions: [{ type: 'ouvrir-vue', libelle: 'Voir l’état détaillé', params: { vue: 'etat' } }],
+    };
+  }
+  if (/graphique|budget/.test(q)) {
+    return {
+      ok: true,
+      reponse: 'Répartition mock des coûts IA par poste (total 26,12 $ sur les postes suivis).',
+      llmUtilise: false,
+      modele: 'local',
+      sources: [],
+      visuel: {
+        type: 'graphique',
+        titre: 'Coût IA par poste',
+        variante: 'barre',
+        unite: '$',
+        series: [
+          { label: 'rattrapage-piece', valeur: 22.77, ton: 'attn' },
+          { label: 'reanalyse', valeur: 2.33, ton: 'accent' },
+          { label: 'intake-gmail', valeur: 0.41, ton: 'ok' },
+          { label: 'tri-gmail', valeur: 0.21, ton: 'neutre' },
+        ],
+      },
+      actions: [{ type: 'ouvrir-vue', libelle: 'Ouvrir l’état', params: { vue: 'etat' } }],
+    };
+  }
+  return {
+    ok: true,
+    reponse: '2 document(s) pertinents trouvés (dont 04 · Immigration en lecture seule).',
+    llmUtilise: false,
+    modele: 'local',
+    visuel: null,
+    sources: [{ nom: '2026-06-15_Bail_Immeubles Tremblay.pdf', lien: 'https://drive.google.com/file/d/f-004/view', fileId: 'f-004', chemin: '03 · Logement & véhicule/Logement/12 rue Exemple' }],
+  };
+}
+
 /** Pose une question sur les métadonnées structurées (`copilote-question`), sans appel réseau en MODE_MOCK. */
-export async function poserQuestionCopilote(question: string): Promise<ReponseCopiloteQuestion> {
-  return MODE_MOCK ? { ok: true, reponse: '2 document(s) pertinents trouvés (dont 04 · Immigration en lecture seule).', llmUtilise: false, sources: [{ nom: '2026-06-15_Bail_Immeubles Tremblay.pdf', lien: 'https://drive.google.com/file/d/f-004/view', fileId: 'f-004', chemin: '03 · Logement & véhicule/Logement/12 rue Exemple' }] } : postCopilote('copilote-question', { question });
+export async function poserQuestionCopilote(
+  question: string,
+  historique?: TourHistoriqueAssistant[],
+): Promise<ReponseCopiloteQuestion> {
+  return MODE_MOCK
+    ? reponseCopiloteMock(question)
+    : postCopilote('copilote-question', { question, historique });
 }
 /** Crée, bascule auto ou supprime une règle en 1 phrase (`copilote-regle`), sans appel réseau en MODE_MOCK. */
 export async function gererRegleCopilote(opts: { mode: 'creer' | 'basculer-auto' | 'supprimer-auto'; regleId?: string; phrase?: string }): Promise<ReponseCopiloteRegle> {
