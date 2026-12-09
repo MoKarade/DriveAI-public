@@ -1,8 +1,13 @@
 /**
- * QuestionsRegles.gs — Questions IA (#18) et Règles en 1 phrase + mode auto annulable (#19).
+ * QuestionsRegles.gs — Assistant IA (#18 / #101) et Règles en 1 phrase + mode auto annulable (#19).
  * `04 · Immigration` et `Anna` : lecture seule sur métadonnées (#18), exclus de toute mutation (#19).
  */
-var QUESTIONS_MAX_CARS = 300, REGLES_PHRASE_MAX_CARS = 240, QUESTIONS_MAX_SOURCES = 6;
+var QUESTIONS_MAX_CARS = 600, REGLES_PHRASE_MAX_CARS = 240, QUESTIONS_MAX_SOURCES = 12;
+var QUESTIONS_HISTO_MAX = 6, QUESTIONS_HISTO_TOUR_MAX_CARS = 300, QUESTIONS_REPONSE_MAX_CARS = 2000, QUESTIONS_MINIAPP_MAX_CARS = 12000;
+var QR_TONS_AUTORISES_ = { accent: 1, ok: 1, attn: 1, crit: 1, neutre: 1 };
+var QR_VARIANTES_AUTORISEES_ = { barre: 1, 'barre-h': 1, ligne: 1, anneau: 1 };
+var QR_ACTIONS_AUTORISEES_ = { 'creer-regle': 1, 'creer-pack': 1, 'lancer-passage': 1, 'executer-carte': 1, 'ouvrir-vue': 1 };
+var QR_DECISIONS_CARTE_AUTORISEES_ = { executer: 1, ignorer: 1, restaurer: 1, reclame: 1, 'passer-auto': 1, 'desactiver-auto': 1 };
 var QR_STOP_ = { le: 1, la: 1, les: 1, un: 1, une: 1, des: 1, de: 1, du: 1, au: 1, aux: 1, et: 1, ou: 1, est: 1, sont: 1, quel: 1, quelle: 1, quels: 1, quelles: 1, quand: 1, combien: 1, comment: 1, pourquoi: 1, mon: 1, ma: 1, mes: 1, ton: 1, pour: 1, avec: 1, dans: 1, sur: 1, par: 1, qui: 1, que: 1, quoi: 1, dont: 1, ce: 1, cette: 1, ces: 1, ai: 1, as: 1, ont: 1, il: 1, elle: 1, je: 1, tu: 1, nous: 1, vous: 1, ils: 1, elles: 1, tout: 1, tous: 1, toutes: 1, si: 1, alors: 1, mails: 1, mail: 1, courriel: 1, courriels: 1, document: 1, documents: 1, fichier: 1, fichiers: 1, dossier: 1, dossiers: 1, chez: 1, vers: 1, comme: 1, etre: 1 };
 function normaliserQR_(s) {
   if (typeof normaliserCle_ === 'function') return normaliserCle_(s);
@@ -10,18 +15,401 @@ function normaliserQR_(s) {
   return (t.normalize ? t.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : t).replace(/[’ʼ´']/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function nettoyerBalisesQR_(s) { return String(s == null ? '' : s).replace(/<<<\s*(CORPS|FIN)\s*>>>/gi, ' ').replace(/<<<|>>>/g, ' ').replace(/[\r\n]+/g, ' ').trim(); }
+function nettoyerTexteReponseQR_(s) { return String(s == null ? '' : s).replace(/<<<\s*(CORPS|FIN)\s*>>>/gi, ' ').replace(/<<<|>>>/g, ' ').replace(/\r\n?/g, '\n').trim(); }
 function tokeniserQR_(s, minL) { return normaliserQR_(s).split(/[^a-z0-9]+/).filter(function (w) { return w.length >= (minL || 3) && !QR_STOP_[w]; }); }
 function lienDriveQR_(fid) { return fid ? ('https://drive.google.com/file/d/' + encodeURIComponent(String(fid).trim()) + '/view') : ''; }
 function budgetQuestionDepasse_() {
-  if (typeof budgetSignauxDepasse_ === 'function') return budgetSignauxDepasse_();
-  try { var s = typeof syntheseCoutMois_ === 'function' ? syntheseCoutMois_() : null, d = s && typeof s.dollars === 'number' ? s.dollars : NaN, cib = (typeof CONFIG !== 'undefined' && CONFIG.LLM_BUDGET_CIBLE != null) ? CONFIG.LLM_BUDGET_CIBLE : 25; return !isFinite(d) || !isFinite(cib) || d >= cib; } catch (e) { return true; }
+  if (typeof budgetSignauxDepasse_ === 'function' && budgetSignauxDepasse_()) return true;
+  if (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()) return true;
+  try { var s = typeof syntheseCoutMois_ === 'function' ? syntheseCoutMois_() : null, d = s && typeof s.dollars === 'number' ? s.dollars : NaN, cib = (typeof CONFIG !== 'undefined' && CONFIG.LLM_BUDGET_CIBLE != null) ? CONFIG.LLM_BUDGET_CIBLE : 10; return !isFinite(d) || !isFinite(cib) || d >= cib; } catch (e) { return true; }
+}
+/** PURE — Normalise au plus 6 tours valides `{ role: 'user'|'assistant', texte }` nettoyés (<= 300 car., zéro PII). */
+function normaliserHistoriqueQR_(historique) {
+  if (!Array.isArray(historique)) return [];
+  var out = [];
+  for (var i = 0; i < historique.length; i++) {
+    var h = historique[i];
+    if (!h || typeof h !== 'object') continue;
+    var role = (h.role === 'user' || h.role === 'assistant') ? h.role : '';
+    if (!role) continue;
+    var txt = nettoyerBalisesQR_(typeof h.texte === 'string' ? h.texte : '').slice(0, QUESTIONS_HISTO_TOUR_MAX_CARS).trim();
+    if (txt) out.push({ role: role, texte: txt });
+  }
+  return out.length > QUESTIONS_HISTO_MAX ? out.slice(out.length - QUESTIONS_HISTO_MAX) : out;
+}
+function normaliserSignalQR_(s) {
+  return Array.isArray(s)
+    ? { fileId: s[0], categorie: s[1], fournisseur: s[2], domaine: s[3], chemin: s[4], dateDoc: s[5], dateExpiration: s[6], montant: s[7], devise: s[8], finGarantie: s[9], delaiRetour: s[10], statutReclamation: s[11] }
+    : (s || {});
+}
+function arrondir2QR_(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+function formaterMontantQR_(montant, devise) { return arrondir2QR_(montant).toFixed(2) + ' ' + (devise || 'CAD'); }
+/** PURE — Calcule des agrégats réels à partir des métadonnées déjà chargées (zéro chiffre inventé). */
+function calculerStatsQuestionPure_(donnees) {
+  var d = donnees || {}, parDoc = {}, ordreDocs = [], parDomaine = {};
+  var statuts = { classe: 0, aVerifier: 0, erreur: 0 };
+  (d.index || []).forEach(function (r) {
+    if (!Array.isArray(r) && (!r || typeof r !== 'object')) return;
+    var cleBrute = String(Array.isArray(r) ? (r[0] || '') : (r.cle || '')).trim();
+    if (!cleBrute || cleBrute === 'Clé' || /^(epingle|agenda|agenda-exp|tri|conso|brouillon|important)\|/.test(cleBrute)) return;
+    var fid = typeof fileIdDeLigneIndex_ === 'function' ? fileIdDeLigneIndex_(r) : String(Array.isArray(r) ? (r[8] || '') : (r.fileId || '')).trim();
+    if (!fid && /^(?:drive|shared)\|([^|]+)$/.test(cleBrute)) fid = RegExp.$1;
+    if (!fid && /^migre\|[^|]+\|([^|]+)$/.test(cleBrute)) fid = RegExp.$1;
+    var cleDoc = fid || (typeof cleDocumentIndex_ === 'function' ? cleDocumentIndex_(cleBrute) : cleBrute);
+    if (!parDoc[cleDoc]) ordreDocs.push(cleDoc);
+    parDoc[cleDoc] = r;
+  });
+  var totalDocs = 0;
+  ordreDocs.forEach(function (k) {
+    var r = parDoc[k], st = normaliserQR_(Array.isArray(r) ? r[5] : r.statut);
+    var dom = String((Array.isArray(r) ? r[3] : r.domaine) || '').trim();
+    var chem = String((Array.isArray(r) ? r[4] : r.chemin) || '').trim();
+    var zoneSys = typeof estZoneSystemePacks_ === 'function'
+      ? estZoneSystemePacks_(chem, dom)
+      : [dom, chem].some(function (z) { return /^(?:_technique|_doublons|_medias|00\s*·|donnees\s*&\s*exports)/.test(normaliserQR_(z)); });
+    if (st === 'classe' || st === 'deplace' || st === 'manuel') {
+      if (!zoneSys) {
+        statuts.classe++;
+        totalDocs++;
+        if (dom) parDomaine[dom] = (parDomaine[dom] || 0) + 1;
+      }
+    } else if (st === 'a verifier') {
+      statuts.aVerifier++;
+    } else if (st === 'erreur' || st === 'quarantaine') {
+      statuts.erreur++;
+    }
+  });
+  var domainesTries = Object.keys(parDomaine).map(function (dom) { return { domaine: dom, count: parDomaine[dom] }; })
+    .sort(function (a, b) { return b.count !== a.count ? b.count - a.count : (a.domaine < b.domaine ? -1 : 1); });
+
+  var factures = { nb: 0, total: 0, devise: '', parDevise: {} };
+  var remboursements = { nb: 0, total: 0, parDevise: {} };
+  var expirations = [];
+  (d.signaux || []).forEach(function (raw) {
+    var o = normaliserSignalQR_(raw);
+    if (!o || !o.fileId || String(o.fileId).trim() === 'FileId') return;
+    var mt = (o.montant !== '' && o.montant != null && isFinite(Number(o.montant))) ? Number(o.montant) : 0;
+    var dev = String(o.devise || 'CAD').trim().toUpperCase() || 'CAD';
+    if (mt > 0) {
+      factures.nb++;
+      factures.total = arrondir2QR_(factures.total + mt);
+      factures.parDevise[dev] = arrondir2QR_((factures.parDevise[dev] || 0) + mt);
+      if (String(o.statutReclamation || '').trim() === 'a-reclamer') {
+        remboursements.nb++;
+        remboursements.total = arrondir2QR_(remboursements.total + mt);
+        remboursements.parDevise[dev] = arrondir2QR_((remboursements.parDevise[dev] || 0) + mt);
+      }
+    }
+    var exp = String(o.dateExpiration || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(exp)) {
+      expirations.push({ fileId: String(o.fileId).trim(), categorie: String(o.categorie || '').trim(), fournisseur: String(o.fournisseur || '').trim(), domaine: String(o.domaine || '').trim(), dateExpiration: exp });
+    }
+  });
+  var devises = Object.keys(factures.parDevise).sort(function (a, b) { return factures.parDevise[b] - factures.parDevise[a]; });
+  factures.devise = devises[0] || '';
+  expirations.sort(function (a, b) { return a.dateExpiration < b.dateExpiration ? -1 : (a.dateExpiration > b.dateExpiration ? 1 : (a.fileId < b.fileId ? -1 : 1)); });
+
+  var cartesActives = 0, reglesActives = 0;
+  (d.copilote || []).forEach(function (c) {
+    if (c && (c.statut === 'proposé' || c.statut === 'auto' || c.statut === 'actif')) {
+      cartesActives++;
+      if (c.type === 'regle-auto') reglesActives++;
+    }
+  });
+  var nbEntites = 0;
+  (d.entites || []).forEach(function (er) {
+    var nomE = Array.isArray(er) ? String(er[1] || '').trim() : String((er && (er.entite || er.nom)) || '').trim();
+    var stE = Array.isArray(er) ? normaliserQR_(er[3]) : normaliserQR_(er && er.statut);
+    if (nomE && nomE !== 'Entité' && stE !== 'rejetee' && stE !== 'ignoree') nbEntites++;
+  });
+
+  var budgetMax = (typeof CONFIG !== 'undefined' && typeof CONFIG.LLM_BUDGET_MAX === 'number' && CONFIG.LLM_BUDGET_MAX > 0) ? CONFIG.LLM_BUDGET_MAX : 10;
+  var cmDollars = (d.coutMois && typeof d.coutMois.dollars === 'number' && isFinite(d.coutMois.dollars)) ? arrondir2QR_(d.coutMois.dollars) : null;
+  var cmAppels = (d.coutMois && typeof d.coutMois.appels === 'number' && isFinite(d.coutMois.appels)) ? d.coutMois.appels : null;
+  var coutDollars = (cmDollars !== null && cmDollars > 0) ? cmDollars : null;
+  var coutAppels = (cmAppels !== null && cmAppels > 0) ? cmAppels : null;
+  var postes = [];
+  if (Array.isArray(d.couts)) {
+    d.couts.forEach(function (r) {
+      if (!Array.isArray(r) || !r[0]) return;
+      var poste = String(r[0]).trim();
+      if (!poste || poste === 'Poste') return;
+      if (/^TOTAL LLM\b/i.test(poste)) {
+        if (coutAppels === null && isFinite(Number(r[1]))) coutAppels = Number(r[1]);
+        if (coutDollars === null && isFinite(Number(r[2]))) coutDollars = arrondir2QR_(Number(r[2]));
+      } else {
+        postes.push({ poste: poste, appels: Number(r[1]) || 0, dollars: Number(r[2]) || 0, part: String(r[3] || '').trim() });
+      }
+    });
+  } else if (d.couts && typeof d.couts === 'object' && typeof d.couts.dollars === 'number' && isFinite(d.couts.dollars)) {
+    if (coutDollars === null) coutDollars = arrondir2QR_(d.couts.dollars);
+    if (coutAppels === null && typeof d.couts.appels === 'number' && isFinite(d.couts.appels)) coutAppels = d.couts.appels;
+  }
+  if (coutDollars === null && Array.isArray(d.sante)) {
+    for (var si = 0; si < d.sante.length; si++) {
+      var txtS = Array.isArray(d.sante[si]) ? String(d.sante[si][0] || '') : String(d.sante[si] || '');
+      var mS = /Coût LLM\s+\d{4}-\d{2}\s*:\s*([\d.,]+)\s*\$\s*\((\d+)\s+appels?\)/i.exec(txtS);
+      if (mS) { coutDollars = arrondir2QR_(Number(mS[1].replace(',', '.'))); coutAppels = Number(mS[2]); break; }
+    }
+  }
+  if (coutDollars === null && cmDollars !== null) coutDollars = cmDollars;
+  if (coutAppels === null && cmAppels !== null) coutAppels = cmAppels;
+  return {
+    totalDocs: totalDocs, parDomaine: parDomaine, domainesTries: domainesTries, statuts: statuts,
+    factures: factures, remboursements: remboursements, expirations: expirations.slice(0, 15),
+    cartesActives: cartesActives, reglesActives: reglesActives, nbEntites: nbEntites,
+    coutMois: { dollars: coutDollars, appels: coutAppels, budgetMax: budgetMax, postes: postes }
+  };
+}
+/** PURE — Détecte les questions analytiques/visuelles nécessitant le grand modèle Gemini. */
+function estQuestionComplexeQR_(q) {
+  var qn = normaliserQR_(q);
+  if (!qn) return false;
+  return /\b(graphique|graphe|courbe|histogramme|camembert|anneau|donut|repartition|diagramme|visualisation|visuel|dashboard|tableau\s+de\s+bord|vue\s+d\s+ensemble|synthese\s+globale|tableau|matrice|mini[\s-]?app|calculateur|calculatrice|simulateur|interactif|interactive|widget|bilan|comparaison|comparer|compare|evolution|tendance|simulation|simuler|projection)\b/.test(qn);
+}
+function serieGraphiqueValideQR_(g) {
+  if (!g || typeof g !== 'object' || !Array.isArray(g.series)) return null;
+  var titre = nettoyerBalisesQR_(g.titre).slice(0, 160);
+  if (!titre) return null;
+  var varOk = Object.prototype.hasOwnProperty.call(QR_VARIANTES_AUTORISEES_, g.variante) ? g.variante : 'barre';
+  var series = [];
+  for (var i = 0; i < g.series.length && series.length < 24; i++) {
+    var s = g.series[i];
+    if (!s || typeof s !== 'object') continue;
+    var lbl = nettoyerBalisesQR_(s.label).slice(0, 80);
+    var val = Number(s.valeur);
+    if (!lbl || !isFinite(val)) continue;
+    var it = { label: lbl, valeur: val };
+    if (s.ton && Object.prototype.hasOwnProperty.call(QR_TONS_AUTORISES_, s.ton)) it.ton = s.ton;
+    series.push(it);
+  }
+  if (!series.length) return null;
+  var out = { titre: titre, variante: varOk, series: series };
+  if (typeof g.unite === 'string' && g.unite.trim()) out.unite = nettoyerBalisesQR_(g.unite).slice(0, 24);
+  return out;
+}
+function tableauValideQR_(t) {
+  if (!t || typeof t !== 'object' || !Array.isArray(t.colonnes) || !Array.isArray(t.lignes)) return null;
+  var cols = t.colonnes.map(function (c) { return nettoyerBalisesQR_(c).slice(0, 60); }).filter(Boolean).slice(0, 10);
+  if (!cols.length) return null;
+  var lignes = [];
+  for (var i = 0; i < t.lignes.length && lignes.length < 50; i++) {
+    var row = t.lignes[i];
+    if (!Array.isArray(row)) continue;
+    var cells = [];
+    for (var j = 0; j < cols.length; j++) cells.push(nettoyerBalisesQR_(row[j] == null ? '' : row[j]).slice(0, 200));
+    lignes.push(cells);
+  }
+  return lignes.length ? { colonnes: cols, lignes: lignes } : null;
+}
+/** PURE — Vérifie que le HTML d'une mini-app est autonome, borné (<= 12000 car.) et sans fuite réseau/XSS. */
+function assainirMiniAppHtmlQR_(html) {
+  if (typeof html !== 'string') return '';
+  var h = html.trim();
+  if (!h || h.length > QUESTIONS_MINIAPP_MAX_CARS) return '';
+  var sansXmlnsSvg = h.replace(/\bxmlns(?::xlink)?\s*=\s*(["'])http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink)\1/gi, '');
+  if (/<\s*base\b/i.test(h) || /<\s*iframe\b/i.test(h) || /<\s*form\b[^>]*\baction\s*=/i.test(h) ||
+      /<\s*script\b[^>]*\bsrc\s*=/i.test(h) || /<\s*link\b[^>]*\bhref\s*=/i.test(h) ||
+      /\b(fetch\s*\(|XMLHttpRequest|document\s*\.\s*cookie|navigator\s*\.\s*sendBeacon|window\s*\.\s*(?:parent|top)|javascript\s*:)/i.test(h) ||
+      /https?:\/\//i.test(sansXmlnsSvg)) {
+    return '';
+  }
+  return h;
+}
+/** PURE — Valide strictement la structure `VisuelAssistant` selon le contrat partagé. */
+function validerVisuelAssistantPure_(visuel) {
+  if (!visuel || typeof visuel !== 'object' || Array.isArray(visuel)) return null;
+  var type = String(visuel.type || '').trim(), titre = nettoyerBalisesQR_(visuel.titre).slice(0, 160);
+  var sousTitre = typeof visuel.sousTitre === 'string' ? nettoyerBalisesQR_(visuel.sousTitre).slice(0, 200) : '';
+  if (!titre) return null;
+  if (type === 'graphique') {
+    var g = serieGraphiqueValideQR_(visuel);
+    if (!g) return null;
+    var outG = { type: 'graphique', titre: g.titre, variante: g.variante, series: g.series };
+    if (sousTitre) outG.sousTitre = sousTitre;
+    if (g.unite) outG.unite = g.unite;
+    return outG;
+  }
+  if (type === 'tableau') {
+    var tb = tableauValideQR_(visuel);
+    if (!tb) return null;
+    var outT = { type: 'tableau', titre: titre, colonnes: tb.colonnes, lignes: tb.lignes };
+    if (sousTitre) outT.sousTitre = sousTitre;
+    return outT;
+  }
+  if (type === 'dashboard') {
+    var kpis = [];
+    if (Array.isArray(visuel.kpis)) {
+      for (var i = 0; i < visuel.kpis.length && kpis.length < 8; i++) {
+        var k = visuel.kpis[i];
+        if (!k || typeof k !== 'object') continue;
+        var kl = nettoyerBalisesQR_(k.label).slice(0, 60), kv = nettoyerBalisesQR_(k.valeur).slice(0, 60);
+        if (!kl || !kv) continue;
+        var kObj = { label: kl, valeur: kv };
+        if (typeof k.detail === 'string' && k.detail.trim()) kObj.detail = nettoyerBalisesQR_(k.detail).slice(0, 80);
+        if (k.ton && Object.prototype.hasOwnProperty.call(QR_TONS_AUTORISE_, k.ton)) kObj.ton = k.ton;
+        kpis.push(kObj);
+      }
+    }
+    var gSub = visuel.graphique ? serieGraphiqueValideQR_(visuel.graphique) : null;
+    var tSub = visuel.tableau ? tableauValideQR_(visuel.tableau) : null;
+    if (!kpis.length && !gSub && !tSub) return null;
+    var outD = { type: 'dashboard', titre: titre, kpis: kpis };
+    if (sousTitre) outD.sousTitre = sousTitre;
+    if (gSub) outD.graphique = gSub;
+    if (tSub) outD.tableau = tSub;
+    return outD;
+  }
+  if (type === 'mini-app') {
+    var html = assainirMiniAppHtmlQR_(visuel.html);
+    if (!html) return null;
+    var outM = { type: 'mini-app', titre: titre, html: html };
+    if (typeof visuel.description === 'string' && visuel.description.trim()) outM.description = nettoyerBalisesQR_(visuel.description).slice(0, 240);
+    return outM;
+  }
+  return null;
+}
+/** PURE — Filtre les actions proposées : garde les 5 types autorisés et bloque 04/Anna/suppression/retrait de libellé. */
+function filtrerActionsAssistantPure_(actions) {
+  if (!Array.isArray(actions)) return [];
+  var out = [];
+  for (var i = 0; i < actions.length && out.length < 4; i++) {
+    var a = actions[i];
+    if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
+    var type = String(a.type || '').trim();
+    if (!Object.prototype.hasOwnProperty.call(QR_ACTIONS_AUTORISEES_, type)) continue;
+    var libelle = nettoyerBalisesQR_(a.libelle).slice(0, 100);
+    if (!libelle) continue;
+    var params = {}, textes = [libelle];
+    if (a.params && typeof a.params === 'object' && !Array.isArray(a.params)) {
+      Object.keys(a.params).forEach(function (k) {
+        var v = a.params[k];
+        if (typeof v === 'string') { var sv = nettoyerBalisesQR_(v).slice(0, 240); params[k] = sv; textes.push(sv); }
+        else if (typeof v === 'boolean') params[k] = v;
+        else if (Array.isArray(v)) {
+          var arr = v.filter(function (x) { return typeof x === 'string'; }).map(function (x) { return nettoyerBalisesQR_(x).slice(0, 100); }).filter(Boolean).slice(0, 25);
+          params[k] = arr;
+          arr.forEach(function (x) { textes.push(x); });
+        }
+      });
+    }
+    if (type === 'executer-carte' && params.decision && !Object.prototype.hasOwnProperty.call(QR_DECISIONS_CARTE_AUTORISEES_, params.decision)) continue;
+    var toutTxt = textes.join(' '), dom = String(params.domaine || ''), cib = String(params.cible || params.chemin || '');
+    var nTxt = normaliserQR_(toutTxt);
+    if (/\b(delete|remove)\b/.test(nTxt)) continue;
+    if (/\b(04\s*·\s*immigration|immigration|ircc|csq|caq|anna)\b/.test(nTxt)) continue;
+    if (toucheZoneOuActionInterditeRegle_(toutTxt, dom, cib)) continue;
+    out.push({ type: type, libelle: libelle, params: params });
+  }
+  return out;
+}
+/** PURE — Construit un visuel déterministe sur vraies stats/sources quand la question en demande un. */
+function construireVisuelRepliQR_(q, sources, stats) {
+  var qn = normaliserQR_(q), st = stats || calculerStatsQuestionPure_({}), srcs = Array.isArray(sources) ? sources : [];
+  if (!qn) return null;
+  var veutDashboard = /\b(dashboard|tableau\s+de\s+bord|vue\s+d\s+ensemble|bilan|synthese|mini[\s-]?app|simulateur|calculateur|widget)\b/.test(qn);
+  var veutGraphique = /\b(graphique|graphe|courbe|histogramme|camembert|anneau|donut|repartition|diagramme|visualisation|visuel|evolution|tendance)\b/.test(qn);
+  var veutTableau = /\b(tableau|liste|comparaison|comparer|compare)\b/.test(qn);
+  if (!veutDashboard && !veutGraphique && !veutTableau) return null;
+
+  var graphDomaines = st.domainesTries.length ? {
+    titre: 'Répartition par domaine', variante: 'barre-h', unite: 'docs',
+    series: st.domainesTries.slice(0, 8).map(function (d) { return { label: d.domaine, valeur: d.count, ton: 'accent' }; })
+  } : null;
+  var tabSources = srcs.length ? {
+    colonnes: ['Document', 'Domaine / Chemin', 'Date', 'Détail'],
+    lignes: srcs.slice(0, 10).map(function (s) {
+      var m = s.meta || {};
+      return [s.nom || '', s.chemin || m.domaine || '—', s.date || m.dateExpiration || '—', [m.montant, m.statut].filter(Boolean).join(' · ') || '—'];
+    })
+  } : null;
+  var tabExp = st.expirations.length ? {
+    colonnes: ['Document / Catégorie', 'Fournisseur', 'Domaine', 'Expiration'],
+    lignes: st.expirations.slice(0, 10).map(function (e) { return [e.categorie || e.fileId, e.fournisseur || '—', e.domaine || '—', e.dateExpiration]; })
+  } : null;
+
+  if (veutDashboard) {
+    var kpis = [
+      { label: 'Documents vivants', valeur: String(st.totalDocs), detail: st.statuts.aVerifier ? (st.statuts.aVerifier + ' à vérifier') : 'Index sain', ton: 'accent' },
+      { label: 'Factures suivies', valeur: formaterMontantQR_(st.factures.total, st.factures.devise), detail: st.factures.nb + ' pièce(s)', ton: 'ok' },
+      { label: 'À réclamer', valeur: formaterMontantQR_(st.remboursements.total, st.factures.devise), detail: st.remboursements.nb + ' remboursement(s)', ton: st.remboursements.nb > 0 ? 'attn' : 'neutre' },
+      { label: 'Coût IA mois', valeur: (st.coutMois.dollars !== null ? st.coutMois.dollars.toFixed(2) : '0.00') + ' $', detail: 'Plafond ' + st.coutMois.budgetMax + ' $', ton: (st.coutMois.dollars || 0) >= st.coutMois.budgetMax ? 'crit' : 'ok' }
+    ];
+    var dash = { type: 'dashboard', titre: 'Tableau de bord DriveAI', kpis: kpis };
+    if (graphDomaines) dash.graphique = graphDomaines;
+    if (tabExp) dash.tableau = tabExp;
+    else if (tabSources) dash.tableau = tabSources;
+    return dash;
+  }
+  if (veutGraphique) {
+    var varG = /\b(camembert|anneau|donut|repartition)\b/.test(qn) ? 'anneau' : (/\b(courbe|evolution|tendance)\b/.test(qn) ? 'ligne' : 'barre-h');
+    if (/\b(budget|cout|depense|gemini|ia)\b/.test(qn) && (st.coutMois.postes.length || st.coutMois.dollars !== null)) {
+      var serC = st.coutMois.postes.length
+        ? st.coutMois.postes.slice(0, 8).map(function (p) { return { label: p.poste, valeur: arrondir2QR_(p.dollars), ton: 'accent' }; })
+        : [{ label: 'Dépensé', valeur: st.coutMois.dollars, ton: st.coutMois.dollars >= st.coutMois.budgetMax ? 'crit' : 'accent' }, { label: 'Marge restante', valeur: Math.max(0, arrondir2QR_(st.coutMois.budgetMax - st.coutMois.dollars)), ton: 'ok' }];
+      return { type: 'graphique', titre: 'Coût IA du mois', variante: varG, unite: '$', series: serC };
+    }
+    if (/\b(statut|verifier|erreur|sante)\b/.test(qn) && (st.statuts.classe + st.statuts.aVerifier + st.statuts.erreur) > 0) {
+      return {
+        type: 'graphique', titre: 'Statuts des documents', variante: varG, unite: 'docs',
+        series: [
+          { label: 'Classés', valeur: st.statuts.classe, ton: 'ok' },
+          { label: 'À vérifier', valeur: st.statuts.aVerifier, ton: 'attn' },
+          { label: 'Erreurs', valeur: st.statuts.erreur, ton: 'crit' }
+        ]
+      };
+    }
+    if (graphDomaines) return { type: 'graphique', titre: graphDomaines.titre, variante: varG, unite: 'docs', series: graphDomaines.series };
+    return tabSources ? { type: 'tableau', titre: 'Éléments correspondants', colonnes: tabSources.colonnes, lignes: tabSources.lignes } : null;
+  }
+  if (/\b(expir|echeanc)/.test(qn) && tabExp) return { type: 'tableau', titre: 'Prochaines expirations', colonnes: tabExp.colonnes, lignes: tabExp.lignes };
+  if (tabSources) return { type: 'tableau', titre: 'Documents correspondants', colonnes: tabSources.colonnes, lignes: tabSources.lignes };
+  if (st.domainesTries.length) {
+    return { type: 'tableau', titre: 'Documents par domaine', colonnes: ['Domaine', 'Documents'], lignes: st.domainesTries.slice(0, 10).map(function (d) { return [d.domaine, String(d.count)]; }) };
+  }
+  return null;
+}
+function extraireObjetJsonQR_(raw) {
+  if (typeof raw !== 'string') return null;
+  var txt = raw.trim();
+  if (!txt) return null;
+  var mFence = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(txt);
+  if (mFence) {
+    try { var oF = JSON.parse(mFence[1]); if (oF && typeof oF === 'object' && !Array.isArray(oF)) return oF; } catch (eF) {}
+  }
+  var a = txt.indexOf('{'), b = txt.lastIndexOf('}');
+  if (a !== -1 && b > a) {
+    try { var oB = JSON.parse(txt.slice(a, b + 1)); if (oB && typeof oB === 'object' && !Array.isArray(oB)) return oB; } catch (eB) {}
+  }
+  return null;
+}
+/** PURE — Parse la réponse JSON de l'assistant (ou texte brut en repli), valide `visuel` et filtre `actions`. */
+function parserReponseAssistantPure_(raw, sources, stats, question) {
+  var obj = extraireObjetJsonQR_(raw);
+  if (obj) {
+    var repJson = nettoyerTexteReponseQR_(typeof obj.reponse === 'string' ? obj.reponse : '');
+    if (!repJson) repJson = synthetiserReponseGratuitePure_(question, sources);
+    var visVal = validerVisuelAssistantPure_(obj.visuel);
+    return {
+      reponse: repJson.slice(0, QUESTIONS_REPONSE_MAX_CARS),
+      visuel: visVal || construireVisuelRepliQR_(question, sources, stats),
+      actions: filtrerActionsAssistantPure_(obj.actions)
+    };
+  }
+  var repTxt = nettoyerTexteReponseQR_(raw);
+  if (!repTxt) repTxt = synthetiserReponseGratuitePure_(question, sources);
+  return {
+    reponse: repTxt.slice(0, QUESTIONS_REPONSE_MAX_CARS),
+    visuel: construireVisuelRepliQR_(question, sources, stats),
+    actions: []
+  };
 }
 /** PURE (#18) — Pré-filtrage gratuit multi-onglets (inclut `04 · Immigration` et `Anna` en lecture seule). */
 function collecterSourcesQuestionPure_(question, donnees, maxSources) {
   var qN = normaliserQR_(question), qT = tokeniserQR_(question, 2), max = maxSources > 0 ? maxSources : QUESTIONS_MAX_SOURCES;
   if (!qN) return [];
   var d = donnees || {}, sigId = {}, cands = [], vus = {}, sigL = Array.isArray(d.signaux) ? d.signaux : [];
-  sigL.forEach(function (s) { var o = Array.isArray(s) ? { fileId: s[0], categorie: s[1], fournisseur: s[2], domaine: s[3], chemin: s[4], dateDoc: s[5], dateExpiration: s[6], montant: s[7], devise: s[8], finGarantie: s[9], delaiRetour: s[10], statutReclamation: s[11] } : s; if (o && o.fileId) sigId[String(o.fileId).trim()] = o; });
+  sigL.forEach(function (s) { var o = normaliserSignalQR_(s); if (o && o.fileId) sigId[String(o.fileId).trim()] = o; });
   var docs = typeof indexerDocumentsVivantsPacks_ === 'function' ? indexerDocumentsVivantsPacks_(d.index || [], sigL) : [];
   var vE = /\bexpir|\becheance|\brenouvel|\bvalidit/.test(qN), vM = /\bmontant|\bcombien|\bfacture|\bcout|\bprix|\brembours|\breclam/.test(qN), vG = /\bgarantie|\bretour/.test(qN);
   var scorer = function (txt, bon) { var tn = normaliserQR_(txt), sc = bon || 0; qT.forEach(function (tk) { if (tn.indexOf(tk) !== -1) sc += tk.length >= 5 ? 12 : 8; else if (tk.length >= 5 && tn.indexOf(tk.slice(0, 5)) !== -1) sc += 5; }); return sc; };
@@ -46,27 +434,96 @@ function synthetiserReponseGratuitePure_(question, sources) {
   }).join('\n');
 }
 function chargerDonneesQuestion_() {
-  var lireF = function (nom, cols, maxL) { try { if (typeof feuille_ !== 'function') return []; var f = feuille_(nom), d = f ? f.getLastRow() : 0; if (d < 2) return []; var deb = maxL ? Math.max(2, d - maxL + 1) : 2; return f.getRange(deb, 1, d - deb + 1, cols).getValues(); } catch (e) { return []; } };
-  return { index: typeof lireLignesIndexCopilote_ === 'function' ? lireLignesIndexCopilote_() : lireF('Index', 9, 15000), signaux: typeof lireSignaux_ === 'function' ? lireSignaux_() : [], liens: typeof lireLiensCopilote_ === 'function' ? lireLiensCopilote_() : lireF('Liens', 8, 500), actions: lireF('Actions', 8, 200), entites: typeof lireEntitesPacks_ === 'function' ? lireEntitesPacks_() : lireF('Entités', 6, 300), copilote: typeof lireCartesCopilote_ === 'function' ? lireCartesCopilote_() : [] };
+  var lireF = function (nom, cols, maxL, depuisDebut) {
+    try {
+      if (typeof feuille_ !== 'function') return [];
+      var f = feuille_(nom), d = f ? f.getLastRow() : 0;
+      if (d < 2) return [];
+      var c = typeof f.getLastColumn === 'function' ? Math.min(cols, f.getLastColumn() || cols) : cols;
+      if (c < 1) return [];
+      var deb = depuisDebut ? 2 : (maxL ? Math.max(2, d - maxL + 1) : 2);
+      var nb = depuisDebut && maxL ? Math.min(d - 1, maxL) : (d - deb + 1);
+      return nb > 0 ? f.getRange(deb, 1, nb, c).getValues() : [];
+    } catch (e) { return []; }
+  };
+  var coutMois = null;
+  try { if (typeof syntheseCoutMois_ === 'function') coutMois = syntheseCoutMois_(); } catch (eC) {}
+  return {
+    index: typeof lireLignesIndexCopilote_ === 'function' ? lireLignesIndexCopilote_() : lireF('Index', 9, 15000),
+    signaux: typeof lireSignaux_ === 'function' ? lireSignaux_() : [],
+    liens: typeof lireLiensCopilote_ === 'function' ? lireLiensCopilote_() : lireF('Liens', 8, 500),
+    actions: lireF('Actions', 8, 200),
+    entites: typeof lireEntitesPacks_ === 'function' ? lireEntitesPacks_() : lireF('Entités', 6, 300),
+    copilote: typeof lireCartesCopilote_ === 'function' ? lireCartesCopilote_() : [],
+    couts: lireF('Coûts', 4, 39, true),
+    sante: lireF('Santé', 1, 14, true),
+    coutMois: coutMois
+  };
 }
-/** #18 — Répond en français à une question sur les métadonnées structurées (frein 25 $/mois). */
+/** #18 / #101 — Répond en français avec visuels/actions validés depuis les métadonnées structurées (plafond 10 $/mois). */
 function repondreQuestionCopilote_(payload) {
   var q = nettoyerBalisesQR_(payload && typeof payload.question === 'string' ? payload.question : '');
   if (!q) return { ok: false, erreur: 'question requise' };
   if (q.length > QUESTIONS_MAX_CARS) return { ok: false, erreur: 'question trop longue (max ' + QUESTIONS_MAX_CARS + ' car.)' };
-  var sources = collecterSourcesQuestionPure_(q, chargerDonneesQuestion_(), QUESTIONS_MAX_SOURCES), reponse = synthetiserReponseGratuitePure_(q, sources), llmUtilise = false;
+  var historique = normaliserHistoriqueQR_(payload && payload.historique);
+  var donnees = chargerDonneesQuestion_();
+  var stats = calculerStatsQuestionPure_(donnees);
+  var sources = collecterSourcesQuestionPure_(q, donnees, QUESTIONS_MAX_SOURCES);
+  var reponse = synthetiserReponseGratuitePure_(q, sources);
+  var visuel = construireVisuelRepliQR_(q, sources, stats);
+  var actions = [], llmUtilise = false, modele = 'local';
+  if (!sources.length && visuel) {
+    reponse = 'Voici la synthèse de ton DriveAI : ' + stats.totalDocs + ' document(s) vivant(s), ' +
+      stats.factures.nb + ' facture(s) détectée(s), coût IA du mois ' +
+      (stats.coutMois.dollars !== null ? stats.coutMois.dollars.toFixed(2) : '0.00') + ' $.';
+  }
   if (typeof chargerPannePlateforme_ === 'function') { try { chargerPannePlateforme_(); } catch (eP) {} }
-  var mod = (typeof CONFIG !== 'undefined' && (CONFIG.LLM_MODELE || CONFIG.ANALYSE_MODELE)) || '';
-  if (sources.length > 0 && mod && !budgetQuestionDepasse_() && !(typeof estPannePlateforme_ === 'function' && estPannePlateforme_()) && typeof appelAnthropicTexte_ === 'function') {
+  var complexe = estQuestionComplexeQR_(q);
+  var modPetit = (typeof CONFIG !== 'undefined' && (CONFIG.LLM_MODELE || CONFIG.GEMINI_MODELE_PETIT || CONFIG.ANALYSE_MODELE)) || 'gemini-3.5-flash-lite';
+  var modGrand = (typeof CONFIG !== 'undefined' && (CONFIG.GEMINI_MODELE_GRAND || CONFIG.LLM_MODELE_FALLBACK || CONFIG.ANALYSE_V2_MODELE)) || modPetit;
+  var mod = complexe ? modGrand : modPetit;
+  var maxTokens = complexe ? 2200 : 700;
+  var aStatsReelles = stats.totalDocs > 0 || stats.factures.nb > 0 || stats.cartesActives > 0 || stats.coutMois.dollars !== null;
+  var budgetKo = budgetQuestionDepasse_() || (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_());
+  var panneKo = (typeof estPannePlateforme_ === 'function' && estPannePlateforme_());
+  if ((sources.length > 0 || (complexe && aStatsReelles)) && mod && !budgetKo && !panneKo && typeof appelAnthropicTexte_ === 'function') {
     if (typeof poserOperationCourante_ === 'function') { try { poserOperationCourante_('app:copilote-question'); } catch (eOp) {} }
     if (typeof reinitialiserUsage_ === 'function') reinitialiserUsage_();
     try {
-      var bloc = 'Question : ' + q + '\nSources :\n' + sources.map(function (s) { return '- ' + nettoyerBalisesQR_(s.nom) + ' | ' + nettoyerBalisesQR_(s.chemin) + ' | ' + JSON.stringify(s.meta || {}) + (s.lien ? ' | ' + s.lien : ''); }).join('\n');
-      var rep = appelAnthropicTexte_(mod, 'Tu es le copilote DriveAI. Réponds en français simple (<= 6 lignes) depuis ces métadonnées structurées uniquement. Cite le nom exact et le lien Drive. N\'invente rien.', bloc, 350);
-      if (rep && String(rep).trim()) { reponse = String(rep).trim().slice(0, 1200); llmUtilise = true; }
+      var statsPrompt = {
+        totalDocs: stats.totalDocs, parDomaine: stats.parDomaine, statuts: stats.statuts,
+        factures: stats.factures, remboursements: stats.remboursements,
+        expirations: stats.expirations.slice(0, 8), cartesActives: stats.cartesActives,
+        reglesActives: stats.reglesActives, nbEntites: stats.nbEntites, coutMois: stats.coutMois
+      };
+      var parties = ['Stats réelles : ' + JSON.stringify(statsPrompt)];
+      if (historique.length) parties.push('Historique récent :\n' + historique.map(function (h) { return h.role + ' : ' + h.texte; }).join('\n'));
+      parties.push('Question : ' + q);
+      if (sources.length) parties.push('Sources :\n' + sources.map(function (s) { return '- ' + nettoyerBalisesQR_(s.nom) + ' | ' + nettoyerBalisesQR_(s.chemin) + ' | ' + JSON.stringify(s.meta || {}) + (s.lien ? ' | ' + s.lien : ''); }).join('\n'));
+      var sysPrompt = 'Tu es l\'assistant DriveAI. Réponds UNIQUEMENT en JSON valide {"reponse":"...","visuel":null|{...},"actions":[...]} en français simple (reponse <= 2000 car.). ' +
+        'Cite les noms exacts et liens Drive des sources. ZÉRO chiffre inventé : utilise uniquement Stats réelles et Sources. ' +
+        'visuel peut valoir null ou un objet de type "graphique" (variante barre|barre-h|ligne|anneau, series), "dashboard" (kpis, graphique?, tableau?), "tableau" (colonnes, lignes) ou "mini-app" (html autonome <= 12000 car., zéro URL http/https, zéro fetch/XMLHttpRequest/document.cookie, variables CSS). ' +
+        'actions : au plus 4 objets {type,libelle,params} parmi creer-regle|creer-pack|lancer-passage|executer-carte|ouvrir-vue ; JAMAIS de suppression, retrait de libellé, ni mutation sur 04 · Immigration ou Anna.';
+      var rep = appelAnthropicTexte_(mod, sysPrompt, parties.join('\n\n'), maxTokens);
+      if (rep && String(rep).trim()) {
+        var parsed = parserReponseAssistantPure_(String(rep), sources, stats, q);
+        reponse = parsed.reponse;
+        visuel = parsed.visuel;
+        actions = parsed.actions;
+        llmUtilise = true;
+        modele = mod;
+      }
     } catch (eLlm) {} finally { if (typeof flushUsage_ === 'function') { try { flushUsage_(); } catch (eF) {} } }
   }
-  return { ok: true, reponse: reponse, llmUtilise: llmUtilise, sources: sources.map(function (s) { var o = { nom: s.nom, lien: s.lien || '' }; if (s.fileId) o.fileId = s.fileId; if (s.chemin) o.chemin = s.chemin; return o; }) };
+  return {
+    ok: true,
+    reponse: reponse,
+    llmUtilise: llmUtilise,
+    modele: modele,
+    sources: sources.map(function (s) { var o = { nom: s.nom, lien: s.lien || '' }; if (s.fileId) o.fileId = s.fileId; if (s.chemin) o.chemin = s.chemin; return o; }),
+    visuel: visuel || null,
+    actions: actions
+  };
 }
 function toucheZoneOuActionInterditeRegle_(texte, domaine, cible) {
   var n = normaliserQR_(texte);

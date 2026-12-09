@@ -1023,7 +1023,7 @@ test('doPost action=copilote-question et action=copilote-regle : secret, validat
   assert.strictEqual(post('copilote-question', 'MAUVAIS', { question: 'Test ?' }).erreur, 'refusé');
   assert.strictEqual(post('copilote-question', 'SECRET', '{bad').erreur, 'corps JSON invalide');
   assert.strictEqual(post('copilote-question', 'SECRET', { question: '   ' }).erreur, 'question requise');
-  assert.strictEqual(post('copilote-question', 'SECRET', { question: 'a'.repeat(301) }).erreur, 'question trop longue (max 300 car.)');
+  assert.strictEqual(post('copilote-question', 'SECRET', { question: 'a'.repeat(601) }).erreur, 'question trop longue (max 600 car.)');
   assert.strictEqual(post('copilote-question', 'SECRET', { question: 'err', requestId: 'reqQuest01' }).ok, false);
   assert.strictEqual(Object.keys(cache).length, 0, 'ok:false non mémorisé');
   const q1 = post('copilote-question', 'SECRET', { question: 'Ma facture ?', requestId: 'reqQuest02' });
@@ -1031,6 +1031,7 @@ test('doPost action=copilote-question et action=copilote-regle : secret, validat
   assert.strictEqual(q1.ok, true);
   assert.strictEqual(q2.memo, true);
   assert.strictEqual(appelsQ, 2);
+  assert.strictEqual(post('copilote-question', 'SECRET', { question: 'a'.repeat(400) }).ok, true);
   assert.strictEqual(lockCalls, 0, 'copilote-question sans LockService bloquant');
   assert.ok(ops.includes('app:copilote-question'));
 
@@ -1051,4 +1052,48 @@ test('doPost action=copilote-question et action=copilote-regle : secret, validat
   assert.strictEqual(r2.memo, true);
   assert.strictEqual(appelsR, 2);
   assert.strictEqual(releaseCalls, 2);
+});
+
+test('doPost action=copilote-question (#101) : relaie historique et retourne visuel / actions / modele', () => {
+  const c = load(['Config.gs', 'WebApp.gs']);
+  const cache = {};
+  let recu = null;
+  c.CacheService = { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) };
+  c.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => (k === 'DriveAI_WEBAPP_SECRET' ? 'SECRET' : null), setProperty: () => {} }) };
+  c.ContentService = { createTextOutput: (t) => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } };
+  c.poserOperationCourante_ = () => {};
+  c.repondreQuestionCopilote_ = (p) => {
+    recu = p;
+    return {
+      ok: true,
+      reponse: 'Voici ton graphique.',
+      llmUtilise: true,
+      modele: 'gemini-4-hydrogen',
+      sources: [],
+      visuel: { type: 'graphique', titre: 'Documents par domaine', variante: 'barre-h', unite: 'docs', series: [{ label: '02 · Finances', valeur: 4, ton: 'accent' }] },
+      actions: [{ type: 'ouvrir-vue', libelle: 'Voir Finances', params: { vue: 'etat', domaine: '02 · Finances' } }],
+    };
+  };
+
+  const histo = [
+    { role: 'user', texte: 'Bonjour' },
+    { role: 'assistant', texte: 'Comment puis-je aider ?' },
+  ];
+  const rep = JSON.parse(c.doPost({
+    parameter: { action: 'copilote-question', secret: 'SECRET' },
+    postData: { contents: JSON.stringify({ question: 'Fais-moi un graphique par domaine', historique: histo, requestId: 'reqHistVis01' }) },
+  }));
+  assert.strictEqual(rep.ok, true);
+  assert.strictEqual(rep.modele, 'gemini-4-hydrogen');
+  assert.strictEqual(rep.visuel.type, 'graphique');
+  assert.strictEqual(rep.actions.length, 1);
+  assert.strictEqual(recu.question, 'Fais-moi un graphique par domaine');
+  assert.deepStrictEqual(plat(recu.historique), histo);
+
+  const rejeu = JSON.parse(c.doPost({
+    parameter: { action: 'copilote-question', secret: 'SECRET' },
+    postData: { contents: JSON.stringify({ question: 'Fais-moi un graphique par domaine', historique: histo, requestId: 'reqHistVis01' }) },
+  }));
+  assert.strictEqual(rejeu.memo, true);
+  assert.strictEqual(rejeu.visuel.type, 'graphique');
 });

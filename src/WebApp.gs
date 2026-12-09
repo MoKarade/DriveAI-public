@@ -446,10 +446,13 @@ function actionCopiloteQuestion_(e) {
   try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
   catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
   var q = corps && typeof corps.question === 'string' ? corps.question.trim() : '';
+  var maxCars = (typeof QUESTIONS_MAX_CARS === 'number' && QUESTIONS_MAX_CARS > 0) ? QUESTIONS_MAX_CARS : 600;
   if (!q) return { ok: false, erreur: 'question requise' };
-  if (q.length > 300) return { ok: false, erreur: 'question trop longue (max 300 car.)' };
+  if (q.length > maxCars) return { ok: false, erreur: 'question trop longue (max ' + maxCars + ' car.)' };
   try { if (typeof poserOperationCourante_ === 'function') poserOperationCourante_('app:copilote-question'); } catch (eOp) {}
-  return typeof repondreQuestionCopilote_ === 'function' ? repondreQuestionCopilote_({ question: q }) : { ok: false, erreur: 'module questions absent' };
+  return typeof repondreQuestionCopilote_ === 'function'
+    ? repondreQuestionCopilote_({ question: q, historique: corps.historique })
+    : { ok: false, erreur: 'module questions absent' };
 }
 
 /** Crée, bascule auto ou désactive une règle en 1 phrase (`action=copilote-regle`), sous verrou script. */
