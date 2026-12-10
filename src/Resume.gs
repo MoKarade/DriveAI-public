@@ -267,6 +267,7 @@ function newslettersJamaisLues_() {
   for (var i = 0; i < fils.length; i++) {
     try {
       var messages = fils[i].getMessages();
+      if (typeof estFilVeilleIa_ === 'function' && estFilVeilleIa_(fils[i], messages)) continue;
       var adresse = adresseExpediteur_(messages[messages.length - 1].getFrom());
       if (adresse) parAdresse[adresse] = (parAdresse[adresse] || 0) + 1;
     } catch (e) { /* fil illisible → ignoré */ }

@@ -148,6 +148,7 @@ function apprendreFiche_(estBudgetDepasse) {
     if (estBudgetDepasse()) break;
     var dernierMs = fils[k].getLastMessageDate().getTime();
     if (dernierMs <= curseur) break; // la recherche rend les plus récents d'abord : le reste est déjà appris
+    if (typeof estFilVeilleIa_ === 'function' && estFilVeilleIa_(fils[k])) continue;
     var s = signauxDepuisFilGmail_(fils[k], proprio);
     if (dernierMs > nouveauCurseur) nouveauCurseur = dernierMs;
     if (!s) continue;

@@ -58,6 +58,128 @@ function decisionTri_(f) {
 }
 
 /**
+ * Vrai si l'une des chaînes de destinataires porte l'alias Veille-IA (`+veilleia@`, insensible à la casse). PURE.
+ * @param {string[]} destinataires
+ * @param {string=} tag
+ * @return {boolean}
+ */
+function contientTagVeilleIa_(destinataires, tag) {
+  var t = String(tag || (CONFIG && CONFIG.VEILLE_IA_TAG) || '+veilleia').toLowerCase();
+  if (!t) return false;
+  var echappe = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  var re = new RegExp(echappe + '@', 'i');
+  for (var i = 0; i < (destinataires || []).length; i++) {
+    if (re.test(String(destinataires[i] || ''))) return true;
+  }
+  return false;
+}
+
+/** @return {boolean} correspondance exacte (mot entier si motif ≤ 4 car.) en minuscules. PURE. */
+function correspondMotifVeilleIa_(texteMinuscule, motifMinuscule) {
+  if (!motifMinuscule) return false;
+  if (motifMinuscule.length <= 4) {
+    var echappe = motifMinuscule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^a-zà-ÿ0-9])' + echappe + '($|[^a-zà-ÿ0-9])').test(texteMinuscule);
+  }
+  return texteMinuscule.indexOf(motifMinuscule) !== -1;
+}
+
+/**
+ * Détermine de façon PUREMENT déterministe si un message relève de la règle absolue « Veille-IA » (ADR-0082) :
+ * 1) fil déjà libellé `Veille-IA` ou destinataire `+veilleia@` (prime sur tout) ;
+ * 2) sinon (hors envois du propriétaire et hors zone protégée), source nommée de veille IA ou Substack IA.
+ * @param {{to?:string, cc?:string, deliveredTo?:string, originalTo?:string, from?:string, subject?:string, listId?:string,
+ *          dejaLibelleVeilleIa?:boolean, estMoi?:boolean, zoneProtegee?:boolean}} meta
+ * @return {boolean}
+ */
+function estMessageVeilleIa_(meta) {
+  if (!meta) return false;
+  if (meta.dejaLibelleVeilleIa) return true;
+  if (contientTagVeilleIa_([meta.to, meta.cc, meta.deliveredTo, meta.originalTo])) return true;
+  if (meta.estMoi || meta.zoneProtegee) return false;
+
+  var from = String(meta.from || '').toLowerCase();
+  var subject = String(meta.subject || '').toLowerCase();
+  var listId = String(meta.listId || '').toLowerCase();
+  var haystack = from + ' ' + subject + ' ' + listId;
+
+  var sources = (CONFIG && CONFIG.VEILLE_IA_SOURCES) || [];
+  for (var i = 0; i < sources.length; i++) {
+    if (correspondMotifVeilleIa_(haystack, String(sources[i] || '').toLowerCase())) return true;
+  }
+  if (from.indexOf('substack.com') !== -1 || listId.indexOf('substack.com') !== -1) {
+    var substackMotifs = (CONFIG && CONFIG.VEILLE_IA_SUBSTACK_MOTIFS) || [];
+    for (var j = 0; j < substackMotifs.length; j++) {
+      if (correspondMotifVeilleIa_(haystack, String(substackMotifs[j] || '').toLowerCase())) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Évalue un fil Gmail complet contre la règle absolue Veille-IA (tolérant aux mocks incomplets).
+ * @param {GmailThread} fil
+ * @param {GmailMessage[]=} messagesOpt
+ * @param {Object=} dejaPosesOpt
+ * @return {boolean}
+ */
+function estFilVeilleIa_(fil, messagesOpt, dejaPosesOpt) {
+  if (!fil) return false;
+  var nomLib = (CONFIG && CONFIG.VEILLE_IA_LIBELLE) || 'Veille-IA';
+  try {
+    if (dejaPosesOpt && dejaPosesOpt[nomLib]) return true;
+    if (!dejaPosesOpt && typeof fil.getLabels === 'function') {
+      var labs = fil.getLabels() || [];
+      for (var l = 0; l < labs.length; l++) {
+        if (labs[l] && labs[l].getName() === nomLib) return true;
+      }
+    }
+  } catch (eLab) { if (typeof signalerPanneGmail_ === 'function') signalerPanneGmail_(eLab); }
+
+  var messages = messagesOpt;
+  if (!messages && typeof fil.getMessages === 'function') {
+    try { messages = fil.getMessages(); }
+    catch (eMsg) { if (typeof signalerPanneGmail_ === 'function') signalerPanneGmail_(eMsg); messages = []; }
+  }
+  if (!Array.isArray(messages) || !messages.length) return false;
+
+  var proprio = String((CONFIG && CONFIG.PROPRIETAIRE_EMAIL) || '').toLowerCase();
+  for (var i = 0; i < messages.length; i++) {
+    var msg = messages[i];
+    if (!msg) continue;
+    var from = typeof msg.getFrom === 'function' ? String(msg.getFrom() || '') : '';
+    var subject = typeof msg.getSubject === 'function' ? String(msg.getSubject() || '') : '';
+    var to = typeof msg.getTo === 'function' ? String(msg.getTo() || '') : '';
+    var cc = typeof msg.getCc === 'function' ? String(msg.getCc() || '') : '';
+    var deliveredTo = '';
+    var originalTo = '';
+    var listId = '';
+    if (typeof msg.getHeader === 'function') {
+      try { deliveredTo = String(msg.getHeader('Delivered-To') || ''); } catch (eD) { }
+      try { originalTo = String(msg.getHeader('X-Original-To') || ''); } catch (eO) { }
+      try { listId = String(msg.getHeader('List-Id') || ''); } catch (eL) { }
+    }
+    var adresse = typeof adresseExpediteur_ === 'function' ? adresseExpediteur_(from) : '';
+    var zoneProt = typeof toucheZoneProtegee_ === 'function' ? toucheZoneProtegee_(from + ' ' + subject) : false;
+    if (estMessageVeilleIa_({
+      to: to,
+      cc: cc,
+      deliveredTo: deliveredTo,
+      originalTo: originalTo,
+      from: from,
+      subject: subject,
+      listId: listId,
+      dejaLibelleVeilleIa: false,
+      estMoi: !!proprio && adresse === proprio,
+      zoneProtegee: zoneProt
+    })) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Heuristiques phishing DÉTERMINISTES, volontairement ÉTROITES (leçon « garde-fou étroit ») :
  * (a) PJ exécutable (.exe/.scr — jamais légitime) ; (b) PJ archive/page (.zip/.html) SEULEMENT
  * combinée à un sujet d'urgence ou d'identifiants (un .zip de photos ne doit pas marquer ⚠️
@@ -955,6 +1077,8 @@ function trierFilsGmail_(estBudgetDepasse) {
   // immédiat des fils concernés, SOUS le verrou du tick (jamais depuis doPost : une suppression
   // de lignes d'Index en concurrence du run serait une course).
   appliquerPasSuspect_(etat, plafondAtteint, candidats, libelles);
+  // Règle absolue Veille-IA (ADR-0082) : silence total prioritaire avant le scan avant.
+  if (!plafondAtteint()) scanVeilleIa_(etat, plafondAtteint, libelles);
   // (Tri À LA DEMANDE C28-16/C28-24 : RETIRÉ par l'ADR-0031 — son bouton n'existe plus depuis
   // la refonte C28-41 PR1. Les scans AUTOMATIQUES ci-dessous sont inchangés.)
   if (!plafondAtteint()) scanAvantTri_(etat, plafondAtteint, candidats, libelles);
@@ -1044,6 +1168,125 @@ function reliquatFondNonVivant_(props, aujourdhui) {
     CONFIG.TRI_FOND_MAX_FILS_JOUR - filsFondLusJour_(props, aujourdhui),
     CONFIG.TRI_FOND_MAX_FILS_JOUR - CONFIG.TRI_FOND_RESERVE_VIVANT - filsFondLusJour_(props, aujourdhui, PREFIXES_FOND_NON_VIVANT_)
   );
+}
+
+/** Vrai si le fil ou l'un de ses messages porte encore une étoile. */
+function filAEtoile_(fil, messages) {
+  if (fil && typeof fil.hasStarredMessages === 'function' && fil.hasStarredMessages()) return true;
+  if (!Array.isArray(messages)) return false;
+  for (var i = 0; i < messages.length; i++) {
+    if (messages[i] && typeof messages[i].isStarred === 'function' && messages[i].isStarred()) return true;
+  }
+  return false;
+}
+
+/**
+ * Applique le silence total « Veille-IA » dans l'ordre strict (ADR-0082) :
+ * 1) poser le libellé `Veille-IA` seul ; 2) archiver + marquer lu ; 3) retirer Important + étoile.
+ * Aucune action humaine, aucun brouillon, aucun rappel Agenda, aucune entrée `TriAppris` ni `important|`.
+ * @return {'archive'|'traite'|'erreur'}
+ */
+function appliquerSilenceVeilleIa_(fil, messages, dejaPoses, libelles, horsBoite, filId, ts, sujet) {
+  var nomLib = (CONFIG && CONFIG.VEILLE_IA_LIBELLE) || 'Veille-IA';
+  var labelVeille = (libelles && libelles[nomLib]) ||
+    (typeof obtenirOuCreerLibelleRemplacement_ === 'function' ? obtenirOuCreerLibelleRemplacement_(nomLib, libelles) : null);
+  if (!labelVeille) {
+    journalErreur_('TriGmail', 'Libellé absent de Gmail (Veille-IA) : impossible d\'appliquer le silence.');
+    return 'erreur';
+  }
+
+  var aArchive = false;
+  try {
+    if (!dejaPoses || !dejaPoses[nomLib]) labelVeille.addToThread(fil);
+    if (!horsBoite && (typeof fil.isInInbox !== 'function' || fil.isInInbox())) {
+      fil.moveToArchive();
+      aArchive = true;
+    }
+    if (typeof fil.markRead === 'function' && (typeof fil.isUnread !== 'function' || fil.isUnread())) {
+      fil.markRead();
+    }
+    if (typeof fil.markUnimportant === 'function' && (typeof fil.isImportant !== 'function' || fil.isImportant())) {
+      fil.markUnimportant();
+    }
+    if (filAEtoile_(fil, messages)) {
+      if (typeof GmailApp !== 'undefined' && typeof GmailApp.unstarMessages === 'function' && Array.isArray(messages) && messages.length) {
+        GmailApp.unstarMessages(messages);
+      } else if (Array.isArray(messages)) {
+        for (var i = 0; i < messages.length; i++) {
+          if (messages[i] && typeof messages[i].unstar === 'function') messages[i].unstar();
+        }
+      }
+    }
+  } catch (eEcriture) {
+    if (signalerPanneGmail_(eEcriture)) return 'erreur';
+    signalerPanneEcriture_(eEcriture);
+    return 'erreur';
+  }
+
+  var cleVeille = 'tri|' + filId + '|' + ts + '|lu|' + (horsBoite ? 'horsboite|' : '') + CONFIG.TRI_REGLES_VERSION;
+  if (!indexContient_(cleVeille)) {
+    indexAjouter_(cleVeille, { statut: 'trié', nom: sujet || '', domaine: nomLib });
+  }
+  return aArchive ? 'archive' : 'traite';
+}
+
+/**
+ * Scan prioritaire Veille-IA (ADR-0082) : rattrape tout fil `+veilleia` ou `Veille-IA`
+ * (même archivé ou antérieur à 30 j) encore en boîte, non lu, important, étoilé ou sans libellé.
+ */
+function scanVeilleIa_(etat, plafondAtteint, libelles) {
+  var nomLib = (CONFIG && CONFIG.VEILLE_IA_LIBELLE) || 'Veille-IA';
+  var libVeille = libelles && libelles[nomLib];
+  if (!libVeille && typeof GmailApp !== 'undefined' && typeof GmailApp.getUserLabelByName === 'function') {
+    try { libVeille = GmailApp.getUserLabelByName(nomLib); }
+    catch (eLib) { if (signalerPanneGmail_(eLib)) return; }
+    if (libVeille && libelles) libelles[nomLib] = libVeille;
+  }
+  if (!libVeille) return; // garde tests historiques sans libellé Veille-IA mocké
+
+  var archives = 0;
+  try {
+    var fils;
+    try {
+      fils = GmailApp.search(CONFIG.VEILLE_IA_REQUETE, 0, CONFIG.PAGE_FILS_ACTIONS);
+    } catch (e) {
+      if (signalerPanneGmail_(e)) return;
+      journalErreur_('TriGmail', 'Recherche Veille-IA impossible : ' + e);
+      return;
+    }
+    signalerRetablissementGmail_();
+    for (var i = 0; i < fils.length; i++) {
+      if (plafondAtteint()) return;
+      var fil = fils[i];
+      var filId = '';
+      try { filId = fil.getId(); } catch (eId) { continue; }
+      var dejaPoses = {};
+      try {
+        var poses = typeof fil.getLabels === 'function' ? fil.getLabels() : [];
+        for (var lp = 0; lp < poses.length; lp++) dejaPoses[poses[lp].getName()] = true;
+      } catch (eL) { if (signalerPanneGmail_(eL)) return; }
+      var messages = [];
+      try { messages = typeof fil.getMessages === 'function' ? fil.getMessages() : []; }
+      catch (eM) { if (signalerPanneGmail_(eM)) return; continue; }
+      if (!estFilVeilleIa_(fil, messages, dejaPoses)) continue;
+
+      var besoinAction = !dejaPoses[nomLib] ||
+        (typeof fil.isInInbox !== 'function' || fil.isInInbox()) ||
+        (typeof fil.isUnread === 'function' && fil.isUnread()) ||
+        (typeof fil.isImportant === 'function' && fil.isImportant()) ||
+        filAEtoile_(fil, messages);
+      if (!besoinAction) continue;
+
+      var ts = '0';
+      try { ts = String(fil.getLastMessageDate().getTime()); } catch (eTs) { }
+      var sujet = messages.length ? String(messages[messages.length - 1].getSubject() || '') : '';
+      var r = appliquerSilenceVeilleIa_(fil, messages, dejaPoses, libelles, false, filId, ts, sujet);
+      if (r === 'traite' || r === 'archive') etat.traites++;
+      if (r === 'archive') archives++;
+    }
+  } finally {
+    if (archives > 0) enregistrerArchivesJour_(PropertiesService.getScriptProperties(), archives);
+  }
 }
 
 /**
@@ -1709,6 +1952,11 @@ function trierFil_(fil, candidats, libelles, verifierBoite, horsBoite) {
     var sujet = ref.getSubject() || '';
     var adresse = adresseExpediteur_(expediteur);
 
+    // Règle absolue Veille-IA (ADR-0082) : silence total avant toute heuristique/LLM/Action.
+    if (estFilVeilleIa_(fil, messages, dejaPoses)) {
+      return appliquerSilenceVeilleIa_(fil, messages, dejaPoses, libelles, !!horsBoite, filId, ts, sujet);
+    }
+
     var nomsPj = [];
     try {
       var pjs = piecesJointes_(ref);
@@ -1787,8 +2035,8 @@ function trierFil_(fil, candidats, libelles, verifierBoite, horsBoite) {
       // humain a réellement ouvert son courrier.
       // Hors boîte (ADR-0076) : jamais — un mail lu en 2021 n'est pas « Marc vient d'ouvrir ce courrier »,
       // et 300 expéditeurs/jour appris sur sujet seul pollueraient la table d'un coup.
-      if (mc.categorie && !mc.suspect && !nonLu && !promoDeterministe && !horsBoite &&
-          adresse !== proprio && !triApprisCache_()[adresse]) {
+      if (mc.categorie && mc.categorie !== CONFIG.VEILLE_IA_LIBELLE && !mc.suspect && !nonLu &&
+          !promoDeterministe && !horsBoite && adresse !== proprio && !triApprisCache_()[adresse]) {
         apprendreTri_(adresse, mc.categorie);
       }
     }
@@ -1804,6 +2052,9 @@ function trierFil_(fil, candidats, libelles, verifierBoite, horsBoite) {
       }
     }
     if (categorie && candidats.indexOf(categorie) === -1) categorie = null; // table corrompue → doute
+    if (categorie === CONFIG.VEILLE_IA_LIBELLE) {
+      return appliquerSilenceVeilleIa_(fil, messages, dejaPoses, libelles, !!horsBoite, filId, ts, sujet);
+    }
 
     // SUSPECT D'ABORD : décision PURE `decisionSuspect_` (C28-19) — la table Confiance (clic « pas
     // suspect » de Marc) outrepasse tout, y compris le libellé ⚠ déjà posé (qui reste sur le
