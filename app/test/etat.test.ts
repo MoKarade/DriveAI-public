@@ -790,7 +790,6 @@ import {
   interpreterProgression,
   syntheseEtat,
   calculerJaugePlafond,
-  calculerAvancementClassement,
   type EtatSante,
   type EtatCompteLlm,
   type EtatTriGmailSante,
@@ -1618,7 +1617,7 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
     expect(syn.quotasCouts.rangementTempsJourMin).toBe(60);
   });
 
-  it('calculerJaugePlafond et calculerAvancementClassement : pourcentages, bornes de barre, niveaux et bords nuls', () => {
+  it('calculerJaugePlafond : pourcentages, bornes de barre, niveaux et bords nuls', () => {
     expect(calculerJaugePlafond(null, 90)).toBeNull();
     expect(calculerJaugePlafond(10, null)).toBeNull();
     expect(calculerJaugePlafond(10, 0)).toBeNull();
@@ -1629,21 +1628,6 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
     expect(calculerJaugePlafond(72, 90)).toEqual({ valeur: 72, plafond: 90, pctReel: 80, pctBarre: 80, niveau: 'attn' });
     expect(calculerJaugePlafond(90, 90)).toEqual({ valeur: 90, plafond: 90, pctReel: 100, pctBarre: 100, niveau: 'crit' });
     expect(calculerJaugePlafond(151.1, 90)).toEqual({ valeur: 151.1, plafond: 90, pctReel: 168, pctBarre: 100, niveau: 'crit' });
-
-    const base = syntheseEtat({ index: [], santeBrut: [], journalBrut: [], reglagesBrut: [], telemetrieBrut: [], coutsBrut: [] }).fichiers;
-    expect(calculerAvancementClassement(base)).toBeNull();
-    expect(calculerAvancementClassement({
-      ...base,
-      classe: 900,
-      doublon: 50,
-      technique: 30,
-      media: 10,
-      manuel: 4,
-      aTrier: 2,
-      aVerifier: 3,
-      quarantaineOuErreur: 1,
-      confianceBasse: 50, // déjà comptée dans classe : zéro double comptage dans restants
-    })).toEqual({ traites: 994, restants: 6, total: 1000, pourcentage: 99.4 });
   });
 
   it('fiabilisation compteurs : marqueurs, corbeillé, déplacé, confianceBasse, tri|unsub|, maintenanceSante et triesAujourdhui', () => {
@@ -1684,12 +1668,6 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
     expect(syn.fichiers.aTrier).toBe(0);
     expect(syn.fichiers.confianceBasse).toBe(1); // c1 uniquement, jamais t1/m1/corb1
     expect(syn.fichiers.traitesAujourdhui).toBe(3); // c1 + t1 + m1 (jamais déplacé ni corbeillé)
-    expect(calculerAvancementClassement(syn.fichiers)).toEqual({
-      traites: 5,
-      restants: 0,
-      total: 5,
-      pourcentage: 100,
-    });
     expect(syn.gmail.tries).toBe(1);
     expect(syn.gmail.triesAujourdhui).toBe(1);
     expect(syn.moteur.maintenanceSante.filter((m) => m.cle === 'resolutionFileId')).toHaveLength(1);

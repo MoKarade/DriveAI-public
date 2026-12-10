@@ -13,7 +13,7 @@ import { Icone } from '../composants/Icone';
 import {
   EtatMoteur, syntheseEtat, SyntheseEtat, familleStatut, FamilleStatut, formaterAgeMinutes,
   nettoyerDetailSante, cleErreurJournal, grouperErreursJournal, lireErreursVues, enregistrerErreursVues,
-  interpreterActions, calculerJaugePlafond, calculerAvancementClassement, LigneAction, LigneProgression,
+  interpreterActions, calculerJaugePlafond, LigneAction, LigneProgression,
 } from '../etat';
 import { annulerActionMoteur } from '../google';
 import { erreurSimple } from '../erreurSimple';
@@ -169,7 +169,6 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
   const tickPlafondMin = syn.quotasCouts.tickPlafondJourMin ?? 90;
   const jaugeTempsGoogle = calculerJaugePlafond(syn.quotasCouts.tickTempsJourMin, tickPlafondMin);
   const jaugeGmailJour = syn.gmail.telemetriePresente && syn.gmail.jauges.fond ? calculerJaugePlafond(syn.gmail.jauges.fond.lus, syn.gmail.jauges.fond.plafond) : null;
-  const avancement = calculerAvancementClassement(syn.fichiers);
   const coutAffiche = syn.quotasCouts.coutMoisDollars;
   const jaugeBudget = calculerJaugePlafond(coutAffiche, BUDGET_CROISIERE);
   const alertes = construireAlertes(syn, opsKo, jaugeTempsGoogle, jaugeBudget, tickPlafondMin, langue, locale);
@@ -226,7 +225,7 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
       <div className="tuiles-3 gf-quote-strip">
         <div className="tuile">
           <b>{syn.fichiers.classe.toLocaleString(locale)}</b><small>{t('documentsClasses', langue)}</small>
-          {(syn.fichiers.traitesAujourdhui > 0 || avancement !== null) && <span className="d ok">{syn.fichiers.traitesAujourdhui > 0 ? `+${syn.fichiers.traitesAujourdhui} ${t('aujourdhuiCourt', langue)}` : ''}{syn.fichiers.traitesAujourdhui > 0 && avancement !== null ? ' · ' : ''}{avancement !== null ? `${avancement.pourcentage.toLocaleString(locale)} %` : ''}</span>}
+          {syn.fichiers.traitesAujourdhui > 0 && <span className="d ok">+{syn.fichiers.traitesAujourdhui} {t('aujourdhuiCourt', langue)}</span>}
         </div>
         <div className="tuile">
           <b>{syn.gmail.totalTries.toLocaleString(locale)}</b><small>{t('filsTries', langue)}</small>
@@ -261,15 +260,6 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
 
       <section className="carte" aria-label={t('statutsIndexTitre', langue)}>
         <h2>{t('statutsIndexTitre', langue)}</h2>
-        {avancement !== null && (
-          <div className="avancement-bloc">
-            <div className="avancement-entete">
-              <span><b>{t('avancementClassement', langue)}</b></span>
-              <span className="etat-valeur"><span className={`pastille ${avancement.restants === 0 ? 'ok' : 'cat'}`}>{`${avancement.pourcentage.toLocaleString(locale)} %`}</span><span className="variante">{`${avancement.traites.toLocaleString(locale)} / ${avancement.total.toLocaleString(locale)}`}{avancement.restants > 0 ? ` · ${t('avancementRestants', langue).replace('{n}', avancement.restants.toLocaleString(locale))}` : ''}</span></span>
-            </div>
-            <div className="jauge" aria-hidden="true"><i className="ok" style={{ width: `${avancement.pourcentage}%` }} /></div>
-          </div>
-        )}
         <GrilleStatuts cellules={cellulesDrive} langue={langue} locale={locale} />
         <div className="etat-sousbloc"><h3>{t('triGmailLibelle', langue)}</h3><GrilleStatuts cellules={cellulesGmail} langue={langue} locale={locale} /></div>
       </section>
