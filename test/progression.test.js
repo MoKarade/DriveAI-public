@@ -931,3 +931,96 @@ test('colonnesAvancement : le garde « à jour » couvre AUSSI la consolidation 
       'un « à jour » qui attend son amont n\'annonce pas de date : ' + l[12]);
   }
 });
+
+test('calculerSuiviClassementsPure_ & majTelemetrie_ : publie les 16 compteurs suivi_* exacts à chaque passe', () => {
+  const c = load(['Config.gs', 'Suivi.gs', 'Journal.gs'], {
+    Utilities: {
+      formatDate: (d, _tz, fmt) => {
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const j = String(d.getUTCDate()).padStart(2, '0');
+        return fmt === 'yyyy-MM-dd' ? `${y}-${m}-${j}` : `${y}/${m}/${j}`;
+      },
+    },
+    Session: { getScriptTimeZone: () => 'UTC' },
+  });
+  const nowMs = Date.UTC(2026, 11, 10, 14, 0, 0);
+  const aujourdhui = '2026-12-10';
+  const lignesIndex = [
+    ['drive|f1', '2026-12-10T10:00:00Z', 'Facture.pdf', '02', '02', 'classé', '', '0.40'],
+    ['drive|f2', '2026-12-10T09:00:00Z', 'Ancien.pdf', '02', '02', 'déplacé', '', '0.90'],
+    ['tri33-04|imm|f3', '2026-07-01T10:00:00Z', 'Passeport.pdf', '04', '04', 'tri33-04-reste', '', ''],
+    ['drive|f4', '2026-12-10T08:00:00Z', 'Inconnu.pdf', '00', '00', 'à vérifier', '', '0.25'],
+    ['drive|f5', '2026-12-10T08:00:00Z', 'Dup.pdf', '', '', 'doublon', '', ''],
+    ['drive|f6', '2026-12-10T08:00:00Z', 'App.apk', '', '', 'technique', '', '0.05'],
+    ['drive|f7', '2026-12-10T08:00:00Z', 'Img.jpg', '', '', 'média', '', ''],
+    ['drive|f8', '2026-12-09T08:00:00Z', 'Ko.pdf', '', '', 'quarantaine', '', ''],
+    ['drive|f9', '2026-12-10T08:00:00Z', 'Attente.pdf', '', '', 'à trier', '', ''],
+    ['drive|f10', '2026-12-10T08:00:00Z', 'Suppr.pdf', '', '', 'corbeillé', '', '0.10'],
+    ['mission|m1', '2026-12-10T08:00:00Z', 'Mission', '', '', 'classé', '', ''],
+    ['tri|fil1|100|nonlu', '2026-12-10T09:00:00Z', 'Sujet suspect', '', '', 'suspect', '', ''],
+    ['tri|fil1|200|lu', '2026-12-10T09:30:00Z', 'Sujet trié', '', '', 'trié', '', ''],
+    ['tri|fil2|300|lu', '2026-12-10T09:30:00Z', 'Sujet doute', '', '', 'tri-a-verifier', '', ''],
+    ['tri|fil3|400|lu', '2026-12-09T09:30:00Z', 'Sujet phishing', '', '', 'suspect', '', ''],
+    ['tri|unsub|news@test', '2026-12-10T09:30:00Z', 'Infolettre', '', '', 'suspect', '', ''],
+    ['tri-abandon|fil4', '2026-12-10T09:30:00Z', 'Erreur tri', '', '', 'tri-erreur', '', ''],
+    ['important|msg1', '2026-12-09T12:00:00Z', 'Urgent actif', '', '', 'important', '', ''],
+    ['important|msg2', '2026-12-09T12:00:00Z', 'Urgent réglé', '', '', 'important', '', ''],
+    ['important|msg2', '2026-12-10T12:00:00Z', 'Urgent réglé', '', '', 'important-fait', '', ''],
+    ['important|msgOld', '2026-11-01T12:00:00Z', 'Urgent trop vieux', '', '', 'important', '', ''],
+  ];
+  const s = c.calculerSuiviClassementsPure_(lignesIndex, aujourdhui, nowMs, 'UTC');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(s)), {
+    docClasse: 2,
+    docATrier: 1,
+    docAVerifier: 1,
+    docDoublon: 1,
+    docManuel: 1,
+    docErreur: 1,
+    docConfianceBasse: 2,
+    docTechnique: 1,
+    docMedia: 1,
+    docTraitesAuj: 5,
+    gmailTries: 1,
+    gmailAVerifier: 1,
+    gmailSuspects: 1,
+    gmailErreurs: 1,
+    gmailImportants: 1,
+    gmailTriesAuj: 2,
+  });
+
+  // Vérifie l'écriture bout-en-bout par majTelemetrie_() quand l'onglet Index est lisible
+  let ecrit = null;
+  c.dateGmail_ = () => '2026/12/10';
+  c.syntheseCoutMois_ = () => ({ dollars: 4.85, appels: 1163 });
+  c.PropertiesService = { getScriptProperties: () => ({ getProperty: () => null }) };
+  c.feuille_ = (nom) => {
+    if (nom === 'Index') {
+      return {
+        getLastRow: () => lignesIndex.length + 1,
+        getRange: () => ({ getValues: () => lignesIndex }),
+      };
+    }
+    return {
+      getLastRow: () => 12,
+      getRange: (_r, _c, _nr) => ({
+        setValues: (vals) => { ecrit = vals; },
+        clearContent: () => {},
+      }),
+    };
+  };
+  const prevNow = Date.now;
+  Date.now = () => nowMs;
+  try {
+    c.majTelemetrie_();
+  } finally {
+    Date.now = prevNow;
+  }
+  assert.strictEqual(ecrit.length, 28, '12 lignes quotas/coûts + 16 lignes suivi_*');
+  const parCle = Object.fromEntries(ecrit.map((l) => [l[0], l[1]]));
+  assert.strictEqual(parCle.suivi_doc_classe, 2);
+  assert.strictEqual(parCle.suivi_doc_traites_auj, 5);
+  assert.strictEqual(parCle.suivi_gmail_tries, 1);
+  assert.strictEqual(parCle.suivi_gmail_tries_auj, 2);
+  assert.strictEqual(parCle.suivi_gmail_importants, 1);
+});

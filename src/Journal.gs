@@ -821,6 +821,122 @@ function nombreTelemetrieOuZero_(brut) {
  *          fondFilsJour?:number, archivesJour?:number, coutDollars:number, coutAppels:number}} d
  * @return {Array[]} lignes [Clé, Valeur, Unité, Détail]
  */
+var SUIVI_CLE_NON_DOC_ = /^(intention|tache|event|important|brouillon|tri|tri-abandon|dryrunv2|dryruncmp|conso|consoexec|epingle|fusion|mission|analyse|retour-orphelin|corrmanuelle|agenda|agenda-exp)\|/;
+var SUIVI_PREFIXES_DERNIER_SEG_ = ['tri33', 'tri33p', 'tri33llm', 'tri33-04', 'reanalyse', 'nonroute'];
+
+function cleEtatIndexSuivi_(cle) {
+  var seg = String(cle || '').split('|');
+  if (seg[0] === 'tri' && seg[1] && seg[1] !== 'unsub') return 'fil|' + seg[1];
+  if ((seg[0] === 'drive' || seg[0] === 'shared') && seg[1]) return 'fichier|' + seg[1];
+  if (seg[0] === 'migre' && seg[2]) return 'fichier|' + seg[2];
+  if (SUIVI_PREFIXES_DERNIER_SEG_.indexOf(seg[0]) !== -1 && seg.length >= 2) {
+    return 'fichier|' + seg[seg.length - 1];
+  }
+  return String(cle || '');
+}
+
+function timestampCelluleSuivi_(val) {
+  if (val instanceof Date) return isFinite(val.getTime()) ? val.getTime() : NaN;
+  if (typeof val === 'number') return isFinite(val) ? val : NaN;
+  var s = String(val == null ? '' : val).trim();
+  if (!s) return NaN;
+  return Date.parse(s);
+}
+
+function jourIsoSuivi_(val, tz) {
+  if (val instanceof Date) {
+    if (!isFinite(val.getTime())) return '';
+    if (tz && typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+      return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+    }
+    return val.getFullYear() + '-' + String(val.getMonth() + 1).padStart(2, '0') + '-' + String(val.getDate()).padStart(2, '0');
+  }
+  var s = String(val == null ? '' : val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  var t = Date.parse(s);
+  if (!isFinite(t)) return '';
+  var d = new Date(t);
+  if (tz && typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+    return Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  }
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/**
+ * Calcule les compteurs exacts de « Suivi des classements » (Drive + Gmail) depuis les lignes
+ * brutes d'Index (A:H), avec déduplication `cleEtatIndex` identique à `app/src/etat.ts`. PURE.
+ * @param {Array[]} lignesIndex
+ * @param {string} aujourdhuiIso  AAAA-MM-JJ
+ * @param {number} [maintenantMs]
+ * @param {string} [tz]
+ * @return {Object}
+ */
+function calculerSuiviClassementsPure_(lignesIndex, aujourdhuiIso, maintenantMs, tz) {
+  var parCle = {};
+  var ordre = [];
+  for (var i = 0; i < (lignesIndex || []).length; i++) {
+    var l = lignesIndex[i];
+    if (!l || !l[0]) continue;
+    var cleBrute = String(l[0]);
+    var cleEtat = cleEtatIndexSuivi_(cleBrute);
+    if (!Object.prototype.hasOwnProperty.call(parCle, cleEtat)) ordre.push(cleEtat);
+    var st = String(l[5] || '').trim();
+    if (st === 'tri33-04-reste') st = 'manuel';
+    parCle[cleEtat] = { cle: cleBrute, traiteLe: l[1], statut: st, confiance: l[7] };
+  }
+
+  var nowMs = typeof maintenantMs === 'number' && isFinite(maintenantMs) ? maintenantMs : Date.now();
+  var seuilImpMs = nowMs - 7 * 24 * 60 * 60 * 1000;
+  var res = {
+    docClasse: 0, docATrier: 0, docAVerifier: 0, docDoublon: 0, docManuel: 0,
+    docErreur: 0, docConfianceBasse: 0, docTechnique: 0, docMedia: 0, docTraitesAuj: 0,
+    gmailTries: 0, gmailAVerifier: 0, gmailSuspects: 0, gmailErreurs: 0,
+    gmailImportants: 0, gmailTriesAuj: 0
+  };
+
+  for (var j = 0; j < ordre.length; j++) {
+    var item = parCle[ordre[j]];
+    var cle = item.cle;
+    var st = item.statut;
+    var jour = aujourdhuiIso ? jourIsoSuivi_(item.traiteLe, tz) : '';
+    var estAuj = !!(aujourdhuiIso && jour === aujourdhuiIso);
+
+    if (/^tri-abandon\|/.test(cle) || st === 'tri-erreur') res.gmailErreurs++;
+    if (st === 'important') {
+      var ts = timestampCelluleSuivi_(item.traiteLe);
+      if (isFinite(ts) && ts >= seuilImpMs) res.gmailImportants++;
+    }
+
+    if (/^tri\|(?!unsub\|)/.test(cle)) {
+      if (st === 'trié') { res.gmailTries++; if (estAuj) res.gmailTriesAuj++; }
+      else if (st === 'tri-a-verifier') { res.gmailAVerifier++; if (estAuj) res.gmailTriesAuj++; }
+      else if (st === 'suspect') res.gmailSuspects++;
+      continue;
+    }
+
+    if (SUIVI_CLE_NON_DOC_.test(cle) || st === 'corbeillé') continue;
+
+    if (st === 'classé' || st === 'déplacé' || st === 'à vérifier') {
+      var cBrut = String(item.confiance == null ? '' : item.confiance).trim().replace(',', '.');
+      if (cBrut !== '') {
+        var cNum = Number(cBrut);
+        if (isFinite(cNum) && cNum < 0.5) res.docConfianceBasse++;
+      }
+    }
+
+    if (st === 'classé') { res.docClasse++; if (estAuj) res.docTraitesAuj++; }
+    else if (st === 'déplacé') { res.docClasse++; }
+    else if (st === 'à trier') { res.docATrier++; }
+    else if (st === 'à vérifier') { res.docAVerifier++; if (estAuj) res.docTraitesAuj++; }
+    else if (st === 'doublon') { res.docDoublon++; if (estAuj) res.docTraitesAuj++; }
+    else if (st === 'manuel') { res.docManuel++; if (estAuj) res.docTraitesAuj++; }
+    else if (st === 'quarantaine' || st === 'erreur') { res.docErreur++; }
+    else if (st === 'technique') { res.docTechnique++; if (estAuj) res.docTraitesAuj++; }
+    else if (st === 'média') { res.docMedia++; if (estAuj) res.docTraitesAuj++; }
+  }
+  return res;
+}
+
 function lignesTelemetrie_(d) {
   d = d || {};
   var histo = nombreTelemetrieOuZero_(d.histoFilsJour);
@@ -836,7 +952,7 @@ function lignesTelemetrie_(d) {
   var coutAppels = nombreTelemetrieOuZero_(d.coutAppels);
   var tickTempsJourMin = nombreTelemetrieOuZero_(d.tickTempsJourMin);
   var rangementTempsJourMin = nombreTelemetrieOuZero_(d.rangementTempsJourMin);
-  return [
+  var lignes = [
     ['quota_gmail_etat', d.quotaSuspendu ? 'suspendu' : 'actif', '',
       d.quotaSuspendu ? (d.reprise || '') : ''],
     ['gmail_histo_fils_jour', histo, 'fils', 'Plafond ' + CONFIG.GMAIL_HISTO_MAX_FILS_JOUR + '/j'],
@@ -852,6 +968,29 @@ function lignesTelemetrie_(d) {
     ['tick_temps_jour_min', tickTempsJourMin, 'min/jour', 'Plafond Google 90 min/j'],
     ['rangement_temps_jour_min', rangementTempsJourMin, 'min/jour', 'Plafond 60 min/j']
   ];
+  if (d.suivi && typeof d.suivi === 'object') {
+    var s = d.suivi;
+    var detailSuivi = 'Mis à jour à chaque passe';
+    lignes.push(
+      ['suivi_doc_classe', nombreTelemetrieOuZero_(s.docClasse), 'docs', detailSuivi],
+      ['suivi_doc_a_trier', nombreTelemetrieOuZero_(s.docATrier), 'docs', detailSuivi],
+      ['suivi_doc_a_verifier', nombreTelemetrieOuZero_(s.docAVerifier), 'docs', detailSuivi],
+      ['suivi_doc_doublon', nombreTelemetrieOuZero_(s.docDoublon), 'docs', detailSuivi],
+      ['suivi_doc_manuel', nombreTelemetrieOuZero_(s.docManuel), 'docs', detailSuivi],
+      ['suivi_doc_erreur', nombreTelemetrieOuZero_(s.docErreur), 'docs', detailSuivi],
+      ['suivi_doc_confiance_basse', nombreTelemetrieOuZero_(s.docConfianceBasse), 'docs', detailSuivi],
+      ['suivi_doc_technique', nombreTelemetrieOuZero_(s.docTechnique), 'docs', detailSuivi],
+      ['suivi_doc_media', nombreTelemetrieOuZero_(s.docMedia), 'docs', detailSuivi],
+      ['suivi_doc_traites_auj', nombreTelemetrieOuZero_(s.docTraitesAuj), 'docs', detailSuivi],
+      ['suivi_gmail_tries', nombreTelemetrieOuZero_(s.gmailTries), 'fils', detailSuivi],
+      ['suivi_gmail_a_verifier', nombreTelemetrieOuZero_(s.gmailAVerifier), 'fils', detailSuivi],
+      ['suivi_gmail_suspects', nombreTelemetrieOuZero_(s.gmailSuspects), 'fils', detailSuivi],
+      ['suivi_gmail_erreurs', nombreTelemetrieOuZero_(s.gmailErreurs), 'fils', detailSuivi],
+      ['suivi_gmail_importants', nombreTelemetrieOuZero_(s.gmailImportants), 'fils', detailSuivi],
+      ['suivi_gmail_tries_auj', nombreTelemetrieOuZero_(s.gmailTriesAuj), 'fils', detailSuivi]
+    );
+  }
+  return lignes;
 }
 
 /**
@@ -961,6 +1100,21 @@ function majTelemetrie_() {
   };
   var tickTempsJourMin = Math.round((lireMsJour('DriveAI_TICK_JOUR_MS') / 60000) * 10) / 10;
   var rangementTempsJourMin = Math.round((lireMsJour('DriveAI_RANGEMENT_JOUR_MS') / 60000) * 10) / 10;
+  var suivi = null;
+  try {
+    var fIdx = feuille_('Index');
+    var dernIdx = fIdx && typeof fIdx.getLastRow === 'function' ? fIdx.getLastRow() : 0;
+    if (dernIdx >= 2) {
+      var rngIdx = fIdx.getRange(2, 1, dernIdx - 1, 8);
+      var valsIdx = rngIdx && typeof rngIdx.getValues === 'function' ? rngIdx.getValues() : null;
+      if (Array.isArray(valsIdx) && valsIdx.length > 0) {
+        var tzSuivi = Session.getScriptTimeZone();
+        var nowMs = Date.now();
+        var aujourdhuiIso = Utilities.formatDate(new Date(nowMs), tzSuivi, 'yyyy-MM-dd');
+        suivi = calculerSuiviClassementsPure_(valsIdx, aujourdhuiIso, nowMs, tzSuivi);
+      }
+    }
+  } catch (eSuivi) { suivi = null; }
   var lignes = lignesTelemetrie_({
     quotaSuspendu: suspendu,
     reprise: reprise,
@@ -974,7 +1128,8 @@ function majTelemetrie_() {
     coutDollars: cout.dollars,
     coutAppels: cout.appels,
     tickTempsJourMin: tickTempsJourMin,
-    rangementTempsJourMin: rangementTempsJourMin
+    rangementTempsJourMin: rangementTempsJourMin,
+    suivi: suivi
   });
   var f = feuille_('Télémétrie');
   f.getRange(2, 1, lignes.length, COLONNES_TELEMETRIE.length).setValues(lignes);
