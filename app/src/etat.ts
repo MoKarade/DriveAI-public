@@ -1362,23 +1362,6 @@ export function calculerJaugePlafond(valeur: number | null, plafond: number | nu
   return { valeur, plafond, pctReel, pctBarre, niveau };
 }
 
-export interface AvancementClassement {
-  traites: number;
-  restants: number;
-  total: number;
-  pourcentage: number;
-}
-
-/** Calcule l'avancement global du classement Drive à partir des statuts de l'Index. PURE. */
-export function calculerAvancementClassement(fichiers: SyntheseEtat['fichiers']): AvancementClassement | null {
-  const traites = fichiers.classe + fichiers.doublon + fichiers.technique + fichiers.media + fichiers.manuel;
-  const restants = fichiers.aTrier + fichiers.aVerifier + fichiers.quarantaineOuErreur;
-  const total = traites + restants;
-  if (total <= 0) return null;
-  const pourcentage = Math.min(100, Math.max(0, Math.round((traites / total) * 1000) / 10));
-  return { traites, restants, total, pourcentage };
-}
-
 /**
  * Formate un âge en minutes en durée lisible (min / h / j) pour l'affichage humain sur la page État.
  * PURE (testée). Protégée contre les valeurs négatives.

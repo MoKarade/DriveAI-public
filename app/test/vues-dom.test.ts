@@ -1275,7 +1275,7 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(within(regionAlertes).getByText(/moteur n’a pas répondu depuis plus d’une heure/i)).toBeDefined();
     });
 
-    it('Plafonds dépassés et pourcentages d’avancement : affiche % classement, % budget, jauges plafonds et alerte critique >= 100 %', () => {
+    it('Plafonds dépassés et pourcentages : affiche % budget, jauges plafonds et alerte critique >= 100 % sans bloc Avancement du classement', () => {
       mockEtat.progression = [
         {
           cle: 'conso-exec',
@@ -1322,8 +1322,8 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(screen.getByText(/76 \/ 300.*25\s*%/)).toBeDefined();
       expect(screen.getAllByText(/10\s*\$.*50\s*%/).length).toBeGreaterThanOrEqual(2);
 
-      // Avancement du classement en % + opération En cours maintenant avec %
-      expect(screen.getByText('Avancement du classement')).toBeDefined();
+      // Bloc Avancement du classement retiré ; opération En cours maintenant avec % conservée
+      expect(screen.queryByText('Avancement du classement')).toBeNull();
       expect(screen.getByText(/3 \/ 4 · 75\s*%/)).toBeDefined();
     });
 
