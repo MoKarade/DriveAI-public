@@ -1478,5 +1478,42 @@ describe('Vues principales — interactions DOM (P0-3, P0-4, P1-1..P1-3, P2-1)',
       expect(selectFreq.value).toBe('15');
       expect(screen.getByText(/Quota Sheets dépassé/)).toBeDefined();
     });
+
+    it('déclenche rafraichir(true) 15 s après un lancement de passage réussi et annule au démontage (#109)', async () => {
+      vi.useFakeTimers();
+      try {
+        mockEtat.donnees = donneesBase({
+          santeBrut: [['Dernier passage OK : 2026-12-10 09:30']],
+          reglagesBrut: [['TICK_MINUTES', '5']],
+          telemetrieBrut: [['suivi_doc_classe', '12', 'docs', '2026-12-10']],
+        });
+        mockEtat.rafraichir.mockClear();
+
+        const vue = render(createElement(Etat, { langue: 'fr' }));
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Lancer un passage' }));
+        });
+        expect(spies.demanderPassageMoteur).toHaveBeenCalledTimes(1);
+        expect(mockEtat.rafraichir).not.toHaveBeenCalled();
+
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+        });
+        expect(mockEtat.rafraichir).toHaveBeenCalledWith(true);
+
+        // Si l'utilisateur quitte État avant 15 s après un 2e clic, le timer est annulé.
+        mockEtat.rafraichir.mockClear();
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Lancer un passage' }));
+        });
+        vue.unmount();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(15_000);
+        });
+        expect(mockEtat.rafraichir).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

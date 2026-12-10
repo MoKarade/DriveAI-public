@@ -844,6 +844,26 @@ interface JaugeJour {
   plafond: number | null; // null = Détail illisible (jauge affichée sans borne)
 }
 
+/** Compteurs consolidés de « Suivi des classements » publiés dans `Télémétrie` par chaque passe moteur. */
+interface SuiviClassementsTelemetrie {
+  docClasse: number;
+  docATrier: number;
+  docAVerifier: number;
+  docDoublon: number;
+  docManuel: number;
+  docErreur: number;
+  docConfianceBasse: number;
+  docTechnique: number;
+  docMedia: number;
+  docTraitesAuj: number;
+  gmailTries: number;
+  gmailAVerifier: number;
+  gmailSuspects: number;
+  gmailErreurs: number;
+  gmailImportants: number;
+  gmailTriesAuj: number;
+}
+
 /**
  * Miroir de l'onglet Télémétrie (COLONNES_TELEMETRIE, Journal.gs) — clés STABLES écrites par
  * `lignesTelemetrie_` côté moteur : quota_gmail_etat, gmail_histo_fils_jour,
@@ -872,6 +892,7 @@ export interface Telemetrie {
   tickPlafondJourMin: number | null;
   rangementTempsJourMin: number | null;
   rangementPlafondJourMin: number | null;
+  suiviClassements: SuiviClassementsTelemetrie | null;
 }
 
 /** Extrait le nombre d'un Détail moteur (« Plafond 500/j », « Frein campagnes à 110 $ »). */
@@ -964,6 +985,28 @@ export function interpreterTelemetrie(brut: string[][]): Telemetrie {
 
   const tickTemps = parCle['tick_temps_jour_min'];
   const rangTemps = parCle['rangement_temps_jour_min'];
+  const nbSuivi = (cle: string): number => nombrePositifOuNull(parCle[cle]?.[1]) ?? 0;
+  const suiviClassements: SuiviClassementsTelemetrie | null =
+    parCle['suivi_doc_classe'] || parCle['suivi_gmail_tries']
+      ? {
+          docClasse: nbSuivi('suivi_doc_classe'),
+          docATrier: nbSuivi('suivi_doc_a_trier'),
+          docAVerifier: nbSuivi('suivi_doc_a_verifier'),
+          docDoublon: nbSuivi('suivi_doc_doublon'),
+          docManuel: nbSuivi('suivi_doc_manuel'),
+          docErreur: nbSuivi('suivi_doc_erreur'),
+          docConfianceBasse: nbSuivi('suivi_doc_confiance_basse'),
+          docTechnique: nbSuivi('suivi_doc_technique'),
+          docMedia: nbSuivi('suivi_doc_media'),
+          docTraitesAuj: nbSuivi('suivi_doc_traites_auj'),
+          gmailTries: nbSuivi('suivi_gmail_tries'),
+          gmailAVerifier: nbSuivi('suivi_gmail_a_verifier'),
+          gmailSuspects: nbSuivi('suivi_gmail_suspects'),
+          gmailErreurs: nbSuivi('suivi_gmail_erreurs'),
+          gmailImportants: nbSuivi('suivi_gmail_importants'),
+          gmailTriesAuj: nbSuivi('suivi_gmail_tries_auj'),
+        }
+      : null;
 
   return {
     presente: Object.keys(parCle).length > 0,
@@ -986,6 +1029,7 @@ export function interpreterTelemetrie(brut: string[][]): Telemetrie {
     tickPlafondJourMin: tickTemps ? nombreDuDetail(tickTemps[3] ?? '') : null,
     rangementTempsJourMin: rangTemps ? nombrePositifOuNull(rangTemps[1]) : null,
     rangementPlafondJourMin: rangTemps ? nombreDuDetail(rangTemps[3] ?? '') : null,
+    suiviClassements,
   };
 }
 
@@ -1050,12 +1094,14 @@ export interface DonneesEtatBrutes {
   telemetrieBrut: string[][];
   coutsBrut: string[][];
   reorgBrut?: string[][];
+  telemetriePlusFraiche?: boolean;
 }
 
 export interface OptionsSyntheseEtat {
   progression?: LigneProgression[];
   reorg?: LigneReorg[];
   maintenant?: Date;
+  prefererSuiviTelemetrie?: boolean;
 }
 
 export interface SyntheseEtat {
@@ -1247,9 +1293,18 @@ export function syntheseEtat(
   const videsCandidats = reorgLignes !== null ? lignesVideCandidat(reorgLignes).length : null;
   const videsBloquees = reorgLignes !== null ? lignesVideBloquee(reorgLignes).length : null;
 
-  const suspects = lignesSuspects(filsTri).length;
-  const aVerifier = lignesAVerifier(docs).length;
+  const sTele =
+    (donnees.index.length === 0 || Boolean(options.prefererSuiviTelemetrie) || Boolean(donnees.telemetriePlusFraiche))
+      ? tele.suiviClassements
+      : null;
+
+  const suspects = sTele ? sTele.gmailSuspects : lignesSuspects(filsTri).length;
+  const aVerifier = sTele ? sTele.docAVerifier : lignesAVerifier(docs).length;
+  const nbImportantsFin = sTele ? sTele.gmailImportants : nbImportants;
   const journal7j = erreursDesDerniersJours(journal, 7, maintenant);
+
+  const triesFin = sTele ? sTele.gmailTries : tries;
+  const gmailAVerifierFin = sTele ? sTele.gmailAVerifier : gmailAVerifier;
 
   return {
     moteur: {
@@ -1264,28 +1319,45 @@ export function syntheseEtat(
       dernieresPassesProgression,
       campagnesActives,
     },
-    fichiers: {
-      total: docs.length,
-      classe,
-      aTrier,
-      aVerifier: docAVerifier,
-      doublon,
-      manuel,
-      quarantaineOuErreur,
-      technique,
-      media,
-      autres,
-      confianceBasse,
-      traitesAujourdhui: traitesLeJour(docs.filter((d) => STATUTS_TRAITES_JOUR.has(d.statut)), maintenant),
-    },
+    fichiers: sTele
+      ? {
+          total:
+            sTele.docClasse + sTele.docATrier + sTele.docAVerifier + sTele.docDoublon
+            + sTele.docManuel + sTele.docErreur + sTele.docTechnique + sTele.docMedia,
+          classe: sTele.docClasse,
+          aTrier: sTele.docATrier,
+          aVerifier: sTele.docAVerifier,
+          doublon: sTele.docDoublon,
+          manuel: sTele.docManuel,
+          quarantaineOuErreur: sTele.docErreur,
+          technique: sTele.docTechnique,
+          media: sTele.docMedia,
+          autres: 0,
+          confianceBasse: sTele.docConfianceBasse,
+          traitesAujourdhui: sTele.docTraitesAuj,
+        }
+      : {
+          total: docs.length,
+          classe,
+          aTrier,
+          aVerifier: docAVerifier,
+          doublon,
+          manuel,
+          quarantaineOuErreur,
+          technique,
+          media,
+          autres,
+          confianceBasse,
+          traitesAujourdhui: traitesLeJour(docs.filter((d) => STATUTS_TRAITES_JOUR.has(d.statut)), maintenant),
+        },
     gmail: {
-      tries,
-      aVerifier: gmailAVerifier,
-      totalTries: tries + gmailAVerifier,
-      triesAujourdhui,
-      suspects: gmailSuspects,
-      erreurs: gmailErreurs,
-      importantsAFaire: nbImportants,
+      tries: triesFin,
+      aVerifier: gmailAVerifierFin,
+      totalTries: triesFin + gmailAVerifierFin,
+      triesAujourdhui: sTele ? sTele.gmailTriesAuj : triesAujourdhui,
+      suspects: sTele ? sTele.gmailSuspects : gmailSuspects,
+      erreurs: sTele ? sTele.gmailErreurs : gmailErreurs,
+      importantsAFaire: nbImportantsFin,
       telemetriePresente: tele.presente,
       quotaSuspendu: tele.quotaSuspendu,
       quotaDetail: tele.quotaDetail,
@@ -1311,13 +1383,13 @@ export function syntheseEtat(
     fileRevue: {
       suspects,
       aVerifier,
-      importants: nbImportants,
+      importants: nbImportantsFin,
       reorgDisponible: reorgLignes !== null,
       reorgPropositions,
       reorgRefus,
       videsCandidats,
       videsBloquees,
-      total: suspects + aVerifier + nbImportants + (reorgPropositions ?? 0) + (videsCandidats ?? 0),
+      total: suspects + aVerifier + nbImportantsFin + (reorgPropositions ?? 0) + (videsCandidats ?? 0),
     },
     quotasCouts: {
       coutMoisDollars: tele.presente && tele.coutDollars !== null

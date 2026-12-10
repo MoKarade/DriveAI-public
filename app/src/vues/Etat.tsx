@@ -4,7 +4,7 @@
  *  - 3 tuiles KPI exactes, Plafonds, Classement & Tri, À revoir & Actions récentes repliés
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Section } from '../navigation';
 import { useEtatGlobal, useProgressionLive } from '../etatGlobal';
 import { formaterHeureExacte, messageRetourSynchro, usePassageMoteur } from '../composants/ActionsMoteur';
@@ -21,6 +21,7 @@ import { formaterMontant } from '../explorateur';
 import { CleTexte, Langue, t } from '../i18n';
 
 const BUDGET_CROISIERE = 10; // plafond mensuel IA (décision propriétaire 07/12/2026)
+const DELAI_RAFRAICHIR_APRES_PASSAGE_MS = 15_000;
 const ERREURS_MAX = 8;
 const ACTIONS_MAX = 12;
 
@@ -128,7 +129,17 @@ export function Etat({ langue, onAller }: { langue: Langue; onAller?: (s: Sectio
   const [actionEnCours, setActionEnCours] = useState('');
   const [actionsAnnulees, setActionsAnnulees] = useState<string[]>([]);
   const [retourAction, setRetourAction] = useState<{ type: 'ok' | 'erreur'; texte: string } | null>(null);
-  const passageAction = usePassageMoteur(langue);
+  const timerPostPassage = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerPostPassage.current !== null) clearTimeout(timerPostPassage.current);
+  }, []);
+  const passageAction = usePassageMoteur(langue, () => {
+    if (timerPostPassage.current !== null) clearTimeout(timerPostPassage.current);
+    timerPostPassage.current = setTimeout(() => {
+      timerPostPassage.current = null;
+      void rafraichir(true);
+    }, DELAI_RAFRAICHIR_APRES_PASSAGE_MS);
+  });
 
   async function gererAnnulationAction(action: LigneAction) {
     if (actionEnCours) return;

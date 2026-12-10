@@ -562,3 +562,137 @@ describe('App.tsx — démarrage instantané si session + config en sessionStora
     expect(sessionStorage.getItem('driveai.etatSnapshot.v1')).toBeNull();
   });
 });
+
+describe('etatGlobal.tsx — veille légère par passe (30 s et visibilitychange, #109)', () => {
+  it('ouvre Télémétrie!A2:D, détecte les nouvelles passes sans relire Index quand inchangé et rafraîchit auto', async () => {
+    vi.useFakeTimers();
+    const origVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    let etatVisibilite: DocumentVisibilityState = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => etatVisibilite,
+    });
+
+    let passeCourante = '2026-07-06 14:12';
+    let docClasseCourant = '10';
+    const batchUrls: string[] = [];
+
+    try {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (url === '/api/config') {
+          return creerReponse({ status: 200, corps: { spreadsheetId: 'sheet-veille', webappUrl: '', webappSecret: '' } });
+        }
+        if (url === '/api/refresh') {
+          return creerReponse({ status: 200, corps: { token: 't-veille' } });
+        }
+        if (url.includes('values:batchGet')) {
+          batchUrls.push(url);
+          if (url.includes(encodeURIComponent("'Index'!A2:H"))) {
+            return creerReponse({
+              status: 200,
+              corps: {
+                valueRanges: [
+                  { values: [['drive|d1', '2026-07-06T14:00:00', 'Doc.pdf', '02 · Finances', '02 · Finances', 'classé', 'h1', '0.95']] },
+                  { values: [] },
+                ],
+              },
+            });
+          }
+          if (!url.includes(encodeURIComponent("'Réglages'!A2:B2"))) {
+            // Veille légère : Santé + Télémétrie uniquement
+            return creerReponse({
+              status: 200,
+              corps: {
+                valueRanges: [
+                  { values: [[`Dernier passage OK : ${passeCourante}`]] },
+                  { values: [['suivi_doc_classe', docClasseCourant, 'docs', passeCourante]] },
+                ],
+              },
+            });
+          }
+          // Vague 1 complète
+          return creerReponse({
+            status: 200,
+            corps: {
+              valueRanges: [
+                { values: [[`Dernier passage OK : ${passeCourante}`]] },
+                { values: [['TICK_MINUTES', '5']] },
+                { values: [['suivi_doc_classe', docClasseCourant, 'docs', passeCourante]] },
+                { values: [['TOTAL', '10', '2.5', '100 %']] },
+                { values: [] },
+                { values: [] },
+                { values: [] },
+                { values: [] },
+                { values: [] },
+                { values: [] },
+              ],
+            },
+          });
+        }
+        return creerReponse({ status: 200, corps: {} });
+      }));
+
+      const { chargerConfigServeur } = await import('../src/config');
+      await chargerConfigServeur();
+      const { tenterRestaurationSession } = await import('../src/google');
+      await tenterRestaurationSession();
+      const { FournisseurEtat, useEtatGlobal } = await import('../src/etatGlobal');
+
+      let capture: ReturnType<typeof useEtatGlobal> | null = null;
+      function SondeVeille() {
+        capture = useEtatGlobal();
+        return createElement('div', null, capture.donnees?.santeBrut[0]?.[0] ?? 'vide');
+      }
+
+      const vue = render(createElement(FournisseurEtat, null, createElement(SondeVeille)));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+
+      expect(capture!.chargementComplet).toBe(true);
+      expect(capture!.donnees!.telemetrieBrut[0][1]).toBe('10');
+      expect(batchUrls[0]).toContain(encodeURIComponent("'Télémétrie'!A2:D"));
+      expect(batchUrls[0]).not.toContain('A2%3AD30');
+
+      const appelsApresInit = batchUrls.length;
+
+      // 1. Onglet caché : aucun appel réseau sur le timer de 30 s
+      etatVisibilite = 'hidden';
+      passeCourante = '2026-07-06 14:17';
+      docClasseCourant = '25';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(batchUrls.length).toBe(appelsApresInit);
+
+      // 2. Retour sur onglet visible : veille légère détecte 14:17 et déclenche rafraichir(true)
+      etatVisibilite = 'visible';
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(batchUrls.length).toBeGreaterThan(appelsApresInit);
+      expect(capture!.donnees!.santeBrut[0][0]).toBe('Dernier passage OK : 2026-07-06 14:17');
+      expect(capture!.donnees!.telemetrieBrut[0][1]).toBe('25');
+
+      // 3. Prochain tick 30 s avec nouvelle passe 14:22 : nouvelle détection et relecture
+      const avantTimer30s = batchUrls.length;
+      passeCourante = '2026-07-06 14:22';
+      docClasseCourant = '31';
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(batchUrls.length).toBeGreaterThan(avantTimer30s);
+      expect(capture!.donnees!.telemetrieBrut[0][1]).toBe('31');
+
+      vue.unmount();
+    } finally {
+      if (origVisibility) {
+        Object.defineProperty(document, 'visibilityState', origVisibility);
+      } else {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+      }
+      vi.useRealTimers();
+    }
+  });
+});
