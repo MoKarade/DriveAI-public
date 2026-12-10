@@ -39,7 +39,8 @@ function validerPreuveRemplacement_(ancien, nouveau, preuve, existants) {
   if (normaliserLibelle_(a) === normaliserLibelle_(n)) {
     return { ok: false, erreur: 'les deux libellés sont identiques' };
   }
-  if (estLibelleSpecialTri_(a) || estLibelleSpecialTri_(n)) {
+  var nomVeille = (typeof CONFIG !== 'undefined' && CONFIG.VEILLE_IA_LIBELLE) || 'Veille-IA';
+  if (estLibelleSpecialTri_(a) || estLibelleSpecialTri_(n) || normaliserLibelle_(a) === normaliserLibelle_(nomVeille)) {
     return { ok: false, erreur: 'libellé spécial protégé' };
   }
   var motif = preuve && typeof preuve.motif === 'string' ? preuve.motif.trim() : '';

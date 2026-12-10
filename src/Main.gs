@@ -1222,6 +1222,7 @@ function traiterGmail_(estBudgetDepasse) {
  */
 function traiterFil_(fil, estBudgetDepasse) {
   var messages = fil.getMessages();
+  if (typeof estFilVeilleIa_ === 'function' && estFilVeilleIa_(fil, messages)) return 0; // zéro Drive (ADR-0082)
   var inedites = 0; // PJ NON encore indexées rencontrées (sert au mur « page à jour » de l'appelant)
   for (var m = 0; m < messages.length; m++) {
     if (estBudgetDepasse()) return inedites; // aussi PAR MESSAGE : un long fil sans PJ « réelles » ne
@@ -1544,6 +1545,7 @@ function traiterPageHistorique_(props, estBudgetDepasse) {
       filId = fils[i].getId(); // clé STABLE du compteur d'échecs (la position ne l'est pas)
       filsParcourus++;
       var messages = fils[i].getMessages();
+      if (typeof estFilVeilleIa_ === 'function' && estFilVeilleIa_(fils[i], messages)) continue; // zéro Drive (ADR-0082)
       for (var mi = 0; mi < messages.length && pageComplete; mi++) {
         if (doitSarreter()) { pageComplete = false; break; }
         var pjs = piecesJointes_(messages[mi]);

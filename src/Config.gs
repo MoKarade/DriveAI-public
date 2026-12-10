@@ -367,6 +367,32 @@ var CONFIG = {
                                           // des fils archivés — raison du `in:inbox` de TRI_REQUETE — ne joue pas)
   // Noms EXACTS des libellés spéciaux existants dans le Gmail de Marc (vérifiés le 2026-07-06).
   TRI_LIBELLES: { A_VERIFIER: 'À vérifier', SUSPECT: '⚠️ Suspect', A_TRAITER: '⏰ À traiter' },
+  // Règle absolue « Veille-IA » (ADR-0082) : silence total, zéro boîte, zéro Drive, zéro LLM/action.
+  VEILLE_IA_LIBELLE: 'Veille-IA',         // libellé Gmail unique posé sans aucun libellé d'action
+  VEILLE_IA_TAG: '+veilleia',             // marqueur d'alias dans To/Cc/Delivered-To (zéro PII en dur)
+  VEILLE_IA_REQUETE: '(to:+veilleia OR label:"Veille-IA") (in:inbox OR is:unread OR is:important OR is:starred OR -label:"Veille-IA") newer_than:30d', // rattrape boîte + archivés non nettoyés
+  // Sources publiques de veille IA ciblées même sur l'adresse principale (sans +veilleia).
+  VEILLE_IA_SOURCES: [
+    'epoch ai', 'epoch.ai', 'import ai', 'importai', 'don\'t worry about the vase', 'thezvi',
+    'interconnects.ai', 'interconnects@', 'interconnects by ', 'ahead of ai', 'sebastianraschka',
+    'semianalysis', 'fabricated knowledge', 'fabricatedknowledge', 'exponential view', 'exponentialview',
+    'newcomer.co', 'newcomer@substack', 'decoding bio', 'decodingbio', 'decoding science', 'decodingscience',
+    'century of biology', 'centuryofbio', 'owl posting', 'owlposting', 'chinai', 'chinatalk',
+    'metaculus', 'forecasting newsletter', 'forecasting@substack', 'ai as normal technology',
+    'aisnakeoil', 'normaltech', 'cesia', 'center for ai security', 'securite-ia',
+    'transformer news', 'transformernews', 'latent space', 'latent.space', 'ainews', 'smol.ai',
+    'tldr ai', 'tldrai', 'alphasignal', 'aixenergy', 'latitude media', 'latitudemedia',
+    'ai-energy nexus', 'stratechery', 'a16z', 'the robot report', 'therobotreport',
+    'weekly robotics', 'weeklyrobotics', 'physical ai brief', 'physicalaibrief',
+    'asimov press', 'asimov.press', 'nature briefing', 'briefing@nature.com',
+    'mit technology review', 'technologyreview.com', 'the algorithm'
+  ],
+  // Mots-clés étroits qualifiant une infolettre Substack liée à l'IA/robotique (évite les Substacks hors sujet).
+  VEILLE_IA_SUBSTACK_MOTIFS: [
+    'ai', 'ia', 'llm', 'robotics', 'robot', 'machine learning', 'deep learning',
+    'artificial intelligence', 'agentic', 'openai', 'anthropic', 'deepmind',
+    'alignment', 'agi', 'compute', 'semiconductor', 'biotech'
+  ],
   // Heuristiques phishing DÉTERMINISTES, étroites (le signal LLM complète). Deux niveaux
   // (revue flotte, ronde 2) : une PJ EXÉCUTABLE est suspecte SEULE (aucun envoi légitime attendu) ;
   // une PJ DOUTEUSE (.zip d'un photographe, facture .html) ne l'est que COMBINÉE à un signal
