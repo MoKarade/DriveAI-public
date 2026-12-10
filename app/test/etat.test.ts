@@ -1210,7 +1210,7 @@ describe('syntheseEtat (R3 — zéro donnée inventée)', () => {
       santeBrut: plageMock('Santé', 'A2:A'),
       journalBrut: plageMock('Journal', 'A2:D'),
       reglagesBrut: plageMock('Réglages', 'A2:B2'),
-      telemetrieBrut: plageMock('Télémétrie', 'A2:D30'),
+      telemetrieBrut: plageMock('Télémétrie', 'A2:D'),
       coutsBrut: plageMock('Coûts', 'A2:D40'),
       reorgBrut: plageMock('Réorg', 'A2:H'),
     }, {
@@ -1672,5 +1672,95 @@ describe('i18n R4 — parité FR/EN et jetons des 39 nouvelles clés', () => {
     expect(syn.gmail.triesAujourdhui).toBe(1);
     expect(syn.moteur.maintenanceSante.filter((m) => m.cle === 'resolutionFileId')).toHaveLength(1);
     expect(lignesSuspects(interpreterIndex([['tri|unsub|x', '2026-12-09', 'Info', '', '', 'suspect', '', '']]))).toHaveLength(0);
+  });
+
+  it('publie Suivi des classements depuis Télémétrie (suivi_*) dès Vague 1 et quand telemetriePlusFraiche est actif (#109)', () => {
+    const sansSuivi = interpreterTelemetrie([['llm_cout_mois', '4.20', '$', '']]);
+    expect(sansSuivi.suiviClassements).toBeNull();
+
+    const teleRows: string[][] = [
+      ['llm_cout_mois', '4.20', '$', ''],
+      ['suivi_doc_classe', '120', 'docs', '2026-12-10'],
+      ['suivi_doc_a_trier', '5', 'docs', '2026-12-10'],
+      ['suivi_doc_a_verifier', '3', 'docs', '2026-12-10'],
+      ['suivi_doc_doublon', '4', 'docs', '2026-12-10'],
+      ['suivi_doc_manuel', '2', 'docs', '2026-12-10'],
+      ['suivi_doc_erreur', '1', 'docs', '2026-12-10'],
+      ['suivi_doc_confiance_basse', '6', 'docs', '2026-12-10'],
+      ['suivi_doc_technique', '10', 'docs', '2026-12-10'],
+      ['suivi_doc_media', '7', 'docs', '2026-12-10'],
+      ['suivi_doc_traites_auj', '14', 'docs', '2026-12-10'],
+      ['suivi_gmail_tries', '85', 'fils', '2026-12-10'],
+      ['suivi_gmail_a_verifier', '8', 'fils', '2026-12-10'],
+      ['suivi_gmail_suspects', '2', 'fils', '2026-12-10'],
+      ['suivi_gmail_erreurs', '1', 'fils', '2026-12-10'],
+      ['suivi_gmail_importants', '3', 'fils', '2026-12-10'],
+      ['suivi_gmail_tries_auj', '19', 'fils', '2026-12-10'],
+    ];
+    const tele = interpreterTelemetrie(teleRows);
+    expect(tele.suiviClassements?.docClasse).toBe(120);
+    expect(tele.suiviClassements?.gmailImportants).toBe(3);
+
+    // 1. Vague 1 (index vide) → chiffres consolidés exacts immédiats
+    const synV1 = syntheseEtat({
+      index: [],
+      santeBrut: [['Dernier passage OK : 2026-12-10 09:30']],
+      journalBrut: [],
+      reglagesBrut: [['TICK_MINUTES', '5']],
+      telemetrieBrut: teleRows,
+      coutsBrut: [],
+    }, { maintenant: new Date('2026-12-10T09:31:00Z') });
+
+    expect(synV1.fichiers).toEqual({
+      total: 152,
+      classe: 120,
+      aTrier: 5,
+      aVerifier: 3,
+      doublon: 4,
+      manuel: 2,
+      quarantaineOuErreur: 1,
+      technique: 10,
+      media: 7,
+      autres: 0,
+      confianceBasse: 6,
+      traitesAujourdhui: 14,
+    });
+    expect(synV1.gmail.tries).toBe(85);
+    expect(synV1.gmail.aVerifier).toBe(8);
+    expect(synV1.gmail.totalTries).toBe(93);
+    expect(synV1.gmail.triesAujourdhui).toBe(19);
+    expect(synV1.gmail.suspects).toBe(2);
+    expect(synV1.gmail.erreurs).toBe(1);
+    expect(synV1.gmail.importantsAFaire).toBe(3);
+    expect(synV1.fileRevue.suspects).toBe(2);
+    expect(synV1.fileRevue.aVerifier).toBe(3);
+    expect(synV1.fileRevue.importants).toBe(3);
+    expect(synV1.fileRevue.total).toBe(8);
+
+    // 2. Index encore ancien + telemetriePlusFraiche (ou prefererSuiviTelemetrie) → priorité Télémétrie
+    const indexAncien = interpreterIndex([
+      ['drive|d1', '2026-12-09', 'Ancien.pdf', '02 · Finances', '02 · Finances', 'classé', 'h1', '0.95'],
+    ]);
+    const synFraiche = syntheseEtat({
+      index: indexAncien,
+      santeBrut: [['Dernier passage OK : 2026-12-10 09:35']],
+      journalBrut: [],
+      reglagesBrut: [['TICK_MINUTES', '5']],
+      telemetrieBrut: teleRows,
+      coutsBrut: [],
+      telemetriePlusFraiche: true,
+    });
+    expect(synFraiche.fichiers.classe).toBe(120);
+    expect(synFraiche.gmail.totalTries).toBe(93);
+
+    const synOption = syntheseEtat({
+      index: indexAncien,
+      santeBrut: [['Dernier passage OK : 2026-12-10 09:35']],
+      journalBrut: [],
+      reglagesBrut: [['TICK_MINUTES', '5']],
+      telemetrieBrut: teleRows,
+      coutsBrut: [],
+    }, { prefererSuiviTelemetrie: true });
+    expect(synOption.fichiers.classe).toBe(120);
   });
 });

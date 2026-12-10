@@ -27,7 +27,7 @@ export function messageRetourSynchro(args: {
 }
 
 /** Déclenche un passage immédiat du moteur (`action=tick`) avec état UI. */
-export function usePassageMoteur(langue: Langue) {
+export function usePassageMoteur(langue: Langue, onSucces?: () => void) {
   const [enCours, setEnCours] = useState(false);
   const [retour, setRetour] = useState('');
   const [erreur, setErreur] = useState('');
@@ -40,6 +40,7 @@ export function usePassageMoteur(langue: Langue) {
     try {
       const propre = (await demanderPassageMoteur()).trim();
       setRetour(propre && propre !== 'passage lancé' ? `${t('passageLanceOk', langue)} (${propre})` : t('passageLanceOk', langue));
+      onSucces?.();
     } catch (e) {
       setErreur(`${t('erreur', langue)} : ${erreurSimple(String(e), langue).slice(0, 180)}`);
     } finally {
