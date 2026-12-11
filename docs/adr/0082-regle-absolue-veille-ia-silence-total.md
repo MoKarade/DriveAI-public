@@ -22,6 +22,9 @@ Avant toute heuristique phishing, tout appel LLM ou toute prise de pièce jointe
 1. **Alias dédié (`+veilleia`)** : tout message dont `To`, `Cc`, `Delivered-To` ou `X-Original-To` contient le tag `+veilleia@` (insensible à la casse), ou dont le fil porte déjà le libellé `Veille-IA`, est traité sans exception comme `Veille-IA` — y compris les messages de bienvenue, confirmations d’abonnement, codes ou éditions.
 2. **Publications IA et Substacks IA (hors envois du propriétaire et hors zone protégée)** : si l’expéditeur/sujet/`List-Id` correspond à l’une des sources configurées (`CONFIG.VEILLE_IA_SOURCES`) ou à une infolettre `substack.com` portant un mot-clé IA/robotique (`CONFIG.VEILLE_IA_SUBSTACK_MOTIFS`), le fil est également routé en `Veille-IA`.
    - Contre-garde : tout envoi du propriétaire ou fil touchant la zone protégée (immigration/fiscalité) ne passe pas par l’heuristique de domaine/mot-clé (seul l’alias explicite `+veilleia@` ou le libellé déjà posé prime).
+3. **Infolettres officielles Google IA/Tech sur adresse principale (`estInfolettreGoogleVeilleIa_`)** :
+   - Cible `@blog.google`, `@deepmind.com` (avec signal infolettre) et `@google.com` (exige **à la fois** un éditeur IA/Tech dans `VEILLE_IA_GOOGLE_EDITEURS` et un signal éditorial `List-Unsubscribe`/`List-Id`/mot-clé infolettre dans `VEILLE_IA_GOOGLE_SIGNAUX`).
+   - Exclut explicitement les expéditeurs et sujets transactionnels/sécurité/facturation/rapports demandés (`accounts.google.com`, `firebase`, `billing`, `payments`, `googleplay`, `workspace-deepresearch`, `cloudplatform-noreply`, « Deep Research report ready », « Your report: », alertes sécurité, factures, essais gratuits, et courriels 1-à-1 `@deepmind.com`).
 
 ### 2.2 Ordre strict des actions Gmail (`appliquerSilenceVeilleIa_`, `scanVeilleIa_`)
 1. Poser le libellé `Veille-IA` (jamais `⏰ À traiter`, `À vérifier`, `⚠️ Suspect`).
@@ -36,6 +39,11 @@ Un scan dédié `scanVeilleIa_` s’exécute en tête de `trierFilsGmail_` (apr�
 - `src/Fiche.gs` (`apprendreFiche_`) et `src/Resume.gs` (`newslettersJamaisLues_`) : ignorent tout fil `estFilVeilleIa_`.
 - `src/Libelles.gs` : `Veille-IA` est protégé contre tout remplacement ou suppression automatique.
 - `src/TriGmail.gs` : aucun brouillon, aucun rappel Agenda, aucune entrée `important|` ni alerte.
+
+### 2.4 Sanctuaire Drive « Observatoire IA — Sources Notebook »
+- `CONFIG.DOSSIERS_INTACTS_DRIVE` protège `Observatoire IA — Sources Notebook` (normalisation insensible à la casse, aux accents et aux tirets `—`/`-`/`_`) :
+  - `src/Maintenance.gs` (`estDossierIntactDrive_`, `chaineMonteVersProtege_`) : tout fichier ou sous-dossier descendant de ce dossier est vu comme protégé par `aParentProtege_` (abstention de tout déplacement/renommage/réorganisation dans `VeilleDrive`, `Maintenance`, `Consolidation`, `Reorg`, `Migration`, `Reset`, etc.).
+  - `src/Reset.gs` (`estExcluDuReset_`) et `src/VeilleDrive.gs` (`estDossierExcluRacineVeille_`, `estSousZoneSystemeVeille_`) : ignorent le dossier et son contenu (jamais déplacé vers `00 · À trier` ni réorganisé).
 
 ## 3. Impact quotas, coûts, sécurité et zéro-PII
 - **Coût LLM** : nul (0 appel LLM ; économise des appels sur toutes les infolettres reçues).

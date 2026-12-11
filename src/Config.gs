@@ -393,6 +393,31 @@ var CONFIG = {
     'artificial intelligence', 'agentic', 'openai', 'anthropic', 'deepmind',
     'alignment', 'agi', 'compute', 'semiconductor', 'biotech'
   ],
+  // Infolettres officielles Google IA/Tech reçues directement sur l'adresse principale (ADR-0082 §2.1b).
+  VEILLE_IA_GOOGLE_DOMAINES: ['blog.google', 'deepmind.com', 'google.com'],
+  // Marques éditoriales Google IA/Tech exigées pour les messages provenant de @google.com.
+  VEILLE_IA_GOOGLE_EDITEURS: [
+    'the keyword', 'google blog', 'google ai', 'google deepmind',
+    'google cloud ai', 'google research', 'google labs', 'ai.google'
+  ],
+  // Signaux éditoriaux d'infolettre/digest (évite d'archiver un courriel humain 1-à-1 @deepmind.com ou une alerte).
+  VEILLE_IA_GOOGLE_SIGNAUX: [
+    'newsletter', 'infolettre', 'digest', 'weekly', 'monthly', 'edition', 'édition',
+    'the keyword', 'google blog', 'subscribe', 'abonnement', 'welcome to', 'bienvenue'
+  ],
+  // Expéditeurs Google transactionnels/système/rapports jamais routés en Veille-IA.
+  VEILLE_IA_GOOGLE_EXCLUSIONS_ADR: [
+    'accounts.google.com', 'firebase', 'billing', 'payments', 'googlepay', 'googleplay',
+    'play-noreply', 'calendar-notification', 'drive-shares', 'workspace-deepresearch',
+    'noreply-apps-scripts', 'cloudplatform-noreply', 'workspace-noreply', 'support@', 'security'
+  ],
+  // Sujets transactionnels/alertes/rapports demandés jamais archivés en Veille-IA.
+  VEILLE_IA_GOOGLE_EXCLUSIONS_SUJET: [
+    'alerte de sécurité', 'security alert', 'budget', 'facture', 'invoice', 'receipt', 'reçu',
+    'identité', 'verification', 'code de validation', 'deep research report ready', 'your report:',
+    'free trial', 'essai gratuit', 'suspendu', 'suspended', 'paiement', 'payment',
+    'action requise', 'action required'
+  ],
   // Heuristiques phishing DÉTERMINISTES, étroites (le signal LLM complète). Deux niveaux
   // (revue flotte, ronde 2) : une PJ EXÉCUTABLE est suspecte SEULE (aucun envoi légitime attendu) ;
   // une PJ DOUTEUSE (.zip d'un photographe, facture .html) ne l'est que COMBINÉE à un signal
@@ -529,6 +554,8 @@ var CONFIG = {
 
   // Zone protégée : domaines jamais rangés auto (garde-fou non négociable).
   DOMAINES_PROTEGES: ['04 · Immigration'],
+  // Dossiers utilisateur laissés intacts : jamais déplacés, renommés ni réorganisés par le moteur (ADR-0082).
+  DOSSIERS_INTACTS_DRIVE: ['Observatoire IA — Sources Notebook'],
 
   // C49-16 — RETROUVER le `fileId` des lignes d'Index qui n'en portent pas.
   // ⚠️ POURQUOI ce tag existe : la clé d'une pièce jointe Gmail est

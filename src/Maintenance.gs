@@ -497,9 +497,31 @@ function aParentProtege_(f, proteges, strict) {
  * @param {boolean} [strict]  échoue-fermé sur erreur de lecture (pour la re-vérif avant mutation)
  * @return {boolean}
  */
+/** Normalise un nom de dossier (minuscules, sans accents, tirets unifiés) pour comparer aux dossiers intacts. PURE. */
+function normaliserNomDossierIntact_(nom) {
+  var t = String(nom == null ? '' : nom).trim().toLowerCase();
+  if (!t) return '';
+  if (t.normalize) t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return t.replace(/[—–\-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Vrai si `nom` désigne un dossier Drive laissé intact par tout rangement/réorganisation automatique (ADR-0082). PURE. */
+function estDossierIntactDrive_(nom) {
+  var norm = normaliserNomDossierIntact_(nom);
+  if (!norm) return false;
+  var liste = (typeof CONFIG !== 'undefined' && Array.isArray(CONFIG.DOSSIERS_INTACTS_DRIVE))
+    ? CONFIG.DOSSIERS_INTACTS_DRIVE
+    : ['Observatoire IA — Sources Notebook'];
+  for (var i = 0; i < liste.length; i++) {
+    if (normaliserNomDossierIntact_(liste[i]) === norm) return true;
+  }
+  return false;
+}
+
 function chaineMonteVersProtege_(dossier, proteges, profondeur, strict) {
   if (!dossier || profondeur > 50) return false;
   if (proteges[dossier.getId()]) return true;
+  if (typeof dossier.getName === 'function' && estDossierIntactDrive_(dossier.getName())) return true;
   try {
     var ps = dossier.getParents();
     while (ps.hasNext()) {

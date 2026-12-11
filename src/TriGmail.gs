@@ -84,12 +84,75 @@ function correspondMotifVeilleIa_(texteMinuscule, motifMinuscule) {
   return texteMinuscule.indexOf(motifMinuscule) !== -1;
 }
 
+/** Retourne le domaine canonique Google ciblé par Veille-IA (`blog.google`, `deepmind.com`, `google.com` ou `''`). PURE. */
+function domaineGoogleVeilleIa_(adresse) {
+  var a = String(adresse || '').trim().toLowerCase();
+  var at = a.lastIndexOf('@');
+  var dom = at !== -1 ? a.slice(at + 1) : a;
+  if (!dom) return '';
+  var autorises = (CONFIG && CONFIG.VEILLE_IA_GOOGLE_DOMAINES) || ['blog.google', 'deepmind.com', 'google.com'];
+  for (var i = 0; i < autorises.length; i++) {
+    var cible = String(autorises[i] || '').toLowerCase();
+    if (!cible) continue;
+    if (dom === cible || dom.slice(-(cible.length + 1)) === '.' + cible) return cible;
+  }
+  return '';
+}
+
+/**
+ * Vrai si un message sur l'adresse principale provient d'une infolettre officielle Google IA/Tech
+ * (`@blog.google`, `@deepmind.com` avec signal infolettre, `@google.com` éditeur IA + signal infolettre),
+ * hors expéditeurs/sujets transactionnels, sécurité, facturation ou Deep Research demandés. PURE.
+ */
+function estInfolettreGoogleVeilleIa_(meta) {
+  if (!meta) return false;
+  var from = String(meta.from || '');
+  var adresse = typeof adresseExpediteur_ === 'function'
+    ? adresseExpediteur_(from)
+    : ((/<([^>]+)>/.exec(from) || [])[1] || from).trim().toLowerCase();
+  var dom = domaineGoogleVeilleIa_(adresse);
+  if (!dom) return false;
+
+  var subject = String(meta.subject || '').toLowerCase();
+  var exclAdr = (CONFIG && CONFIG.VEILLE_IA_GOOGLE_EXCLUSIONS_ADR) || [];
+  for (var i = 0; i < exclAdr.length; i++) {
+    if (exclAdr[i] && adresse.indexOf(String(exclAdr[i]).toLowerCase()) !== -1) return false;
+  }
+  var exclSujet = (CONFIG && CONFIG.VEILLE_IA_GOOGLE_EXCLUSIONS_SUJET) || [];
+  for (var j = 0; j < exclSujet.length; j++) {
+    if (exclSujet[j] && subject.indexOf(String(exclSujet[j]).toLowerCase()) !== -1) return false;
+  }
+
+  var listId = String(meta.listId || '').toLowerCase();
+  var haystack = from.toLowerCase() + ' ' + subject + ' ' + listId;
+  var aSignal = Boolean(String(meta.listUnsubscribe || '').trim() || listId);
+  if (!aSignal) {
+    var signaux = (CONFIG && CONFIG.VEILLE_IA_GOOGLE_SIGNAUX) || [];
+    for (var s = 0; s < signaux.length; s++) {
+      if (correspondMotifVeilleIa_(haystack, String(signaux[s] || '').toLowerCase())) {
+        aSignal = true;
+        break;
+      }
+    }
+  }
+
+  if (dom === 'blog.google') return true;
+  if (dom === 'deepmind.com') return aSignal;
+  if (!aSignal) return false;
+
+  var editeurs = (CONFIG && CONFIG.VEILLE_IA_GOOGLE_EDITEURS) || [];
+  for (var e = 0; e < editeurs.length; e++) {
+    if (correspondMotifVeilleIa_(haystack, String(editeurs[e] || '').toLowerCase())) return true;
+  }
+  return false;
+}
+
 /**
  * Détermine de façon PUREMENT déterministe si un message relève de la règle absolue « Veille-IA » (ADR-0082) :
  * 1) fil déjà libellé `Veille-IA` ou destinataire `+veilleia@` (prime sur tout) ;
- * 2) sinon (hors envois du propriétaire et hors zone protégée), source nommée de veille IA ou Substack IA.
+ * 2) sinon (hors envois du propriétaire et hors zone protégée), source nommée de veille IA, Substack IA ou infolettre Google IA/Tech.
  * @param {{to?:string, cc?:string, deliveredTo?:string, originalTo?:string, from?:string, subject?:string, listId?:string,
- *          dejaLibelleVeilleIa?:boolean, estMoi?:boolean, zoneProtegee?:boolean}} meta
+ *          listUnsubscribe?:string, dejaLibelleVeilleIa?:boolean, estMoi?:boolean, zoneProtegee?:boolean}} meta
  * @return {boolean}
  */
 function estMessageVeilleIa_(meta) {
@@ -113,6 +176,7 @@ function estMessageVeilleIa_(meta) {
       if (correspondMotifVeilleIa_(haystack, String(substackMotifs[j] || '').toLowerCase())) return true;
     }
   }
+  if (estInfolettreGoogleVeilleIa_(meta)) return true;
   return false;
 }
 
@@ -154,10 +218,12 @@ function estFilVeilleIa_(fil, messagesOpt, dejaPosesOpt) {
     var deliveredTo = '';
     var originalTo = '';
     var listId = '';
+    var listUnsubscribe = '';
     if (typeof msg.getHeader === 'function') {
       try { deliveredTo = String(msg.getHeader('Delivered-To') || ''); } catch (eD) { }
       try { originalTo = String(msg.getHeader('X-Original-To') || ''); } catch (eO) { }
       try { listId = String(msg.getHeader('List-Id') || ''); } catch (eL) { }
+      try { listUnsubscribe = String(msg.getHeader('List-Unsubscribe') || ''); } catch (eU) { }
     }
     var adresse = typeof adresseExpediteur_ === 'function' ? adresseExpediteur_(from) : '';
     var zoneProt = typeof toucheZoneProtegee_ === 'function' ? toucheZoneProtegee_(from + ' ' + subject) : false;
@@ -169,6 +235,7 @@ function estFilVeilleIa_(fil, messagesOpt, dejaPosesOpt) {
       from: from,
       subject: subject,
       listId: listId,
+      listUnsubscribe: listUnsubscribe,
       dejaLibelleVeilleIa: false,
       estMoi: !!proprio && adresse === proprio,
       zoneProtegee: zoneProt
