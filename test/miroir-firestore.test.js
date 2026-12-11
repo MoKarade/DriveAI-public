@@ -168,4 +168,22 @@ test('notifierMiroirCloudRun_ : no-op sans config, POST sécurisé sinon', () =>
   assert.equal(resFallback.envoye, true);
   assert.equal(appelsFallback[0].url, 'https://drive-hub-qc.web.app/api/mirror/sync');
   assert.equal(appelsFallback[0].opts.headers['x-driveai-sync-secret'], 'webapp_secret_test');
+
+  const appelsBoth = [];
+  const ctxBoth = load(['Config.gs', 'Journal.gs', 'MiroirFirestore.gs'], {
+    PropertiesService: propsStub({
+      DriveAI_SYNC_SECRET: 'old_ci_secret',
+      DriveAI_WEBAPP_SECRET: 'webapp_secret_test',
+    }),
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        appelsBoth.push({ url, opts });
+        return { getResponseCode: () => 200, getContentText: () => '{"ok":true}' };
+      },
+    },
+  });
+  ctxBoth.construireSnapshotMiroir_ = () => ({ schemaVersion: 1, adr: 'ADR-0007', stateEngine: {} });
+  const resBoth = ctxBoth.notifierMiroirCloudRun_();
+  assert.equal(resBoth.ok, true);
+  assert.equal(appelsBoth[0].opts.headers['x-driveai-sync-secret'], 'webapp_secret_test');
 });
