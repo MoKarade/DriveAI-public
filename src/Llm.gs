@@ -1,12 +1,8 @@
 /**
- * Llm.gs — Appel à l'API Anthropic (Claude) pour classer un document.
- *
- * Endpoint : POST https://api.anthropic.com/v1/messages
- * En-têtes : x-api-key, anthropic-version: 2023-06-01, content-type: application/json
+ * Llm.gs — Appels LLM (100 % Gemini via Gemini.gs / generateContent) pour classer un document.
  *
  * Sortie attendue : JSON strict (schéma PLAN.md §4). On force le JSON par le
- * prompt et on parse défensivement (pas de dépendance dure à une option d'API).
- * Haiku par défaut ; Sonnet en fallback ponctuel si Haiku échoue.
+ * prompt et on parse défensivement. Les chemins HTTP Anthropic historiques ont été purgés.
  */
 
 var PROMPT_SYSTEME =
@@ -202,32 +198,17 @@ function appelAnthropicV2_(modele, meta, systeme, propositionPasse1) {
   var options = {
     method: 'post',
     contentType: 'application/json',
-    headers: {
-      'x-api-key': cleLlm_(modele),
-      'anthropic-version': '2023-06-01'
-    },
+    headers: {},
     payload: JSON.stringify(avecReglages_({
       model: modele,
       max_tokens: CONFIG.ANALYSE_V2_MAX_TOKENS,
-      // Prompt caching (Vague 3, « Optimiser ») : le prompt SYSTÈME est CONSTANT et gros (domaines +
-      // REGLES_V2). En bloc `cache_control:ephemeral`, il n'est facturé plein tarif qu'à la 1ʳᵉ écriture
-      // du run ; les appels suivants dans la fenêtre TTL (~5 min : lots, campagnes de masse) le relisent
-      // à 10 % (`cache_read_input_tokens`, compté par `enregistrerUsage_`). Le CONTENU utilisateur (extrait
-      // du doc, variable) reste hors cache. Sous le minimum cacheable, l'API ignore le flag (no-op, sans erreur).
-      // GAIN HONNÊTE (revue llm-cost-optimizer, jamais un chiffre-titre non mesuré) : réel sur les
-      // CAMPAGNES batchées (~8-16 %/doc), ≈ NUL sur le flux vivant épars (TTL expiré entre 2 docs → surtout
-      // des écritures froides à 1,25×). ⚠ PASSE1 (~1,1-1,25 k tok) et PASSE2 (~0,8-0,9 k tok, préfixes
-      // DIFFÉRENTS) : la PASSE 2 est peut-être SOUS le minimum Sonnet (1024 tok) ⇒ cache no-op pour elle,
-      // gain ÷2. À VÉRIFIER EMPIRIQUEMENT (seul signal autoritaire) : `cache_creation_input_tokens` doit
-      // être > 0 sur le 1ᵉʳ appel P1 ET P2 d'un run ; sinon la passe concernée ne cache pas. Les 4 champs
-      // sont déjà persistés dans `DriveAI_COUT_AAAA-MM` (scw/scr) — lisibles sans instrumentation en plus.
-      system: [{ type: 'text', text: systeme, cache_control: { type: 'ephemeral' } }],
+      system: [{ type: 'text', text: systeme }],
       messages: [{ role: 'user', content: contenu }]
     }, modele)),
     muteHttpExceptions: true
   };
 
-  var reponse = fetchAvecRetry_('https://api.anthropic.com/v1/messages', options, modele);
+  var reponse = fetchAvecRetry_('gemini', options, modele);
   if (!reponse) return null;
 
   var code = reponse.getResponseCode();
@@ -423,9 +404,7 @@ function signalerPannePlateforme_(code, corps, modele) {
     poserPannePlateforme_('PANNE DE COMPTE API (HTTP ' + code + ', ' + modele + ') — sources ' +
       'suspendues (re-sonde auto dans ≤ ' + Math.round(CONFIG.LLM_PANNE_RESONDE_MS / 3600000) + ' h), ' +
       'aucun échec compté aux documents. ' +
-      (estModeleGemini_(modele)
-        ? 'Vérifier la clé DriveAI_GEMINI_KEY et le crédit prépayé Gemini (Google AI Studio → Facturation).'
-        : 'Recharger le crédit Anthropic (console.anthropic.com → Billing).'));
+      'Vérifier la clé DriveAI_GEMINI_KEY et le crédit prépayé Gemini (Google AI Studio → Facturation).');
     return true;
   }
   if (estCodeSystemique_(code)) {
@@ -502,10 +481,7 @@ function appelAnthropic_(modele, meta, systeme) {
   var options = {
     method: 'post',
     contentType: 'application/json',
-    headers: {
-      'x-api-key': cleLlm_(modele),
-      'anthropic-version': '2023-06-01'
-    },
+    headers: {},
     payload: JSON.stringify(avecReglages_({
       model: modele,
       max_tokens: CONFIG.LLM_MAX_TOKENS,
@@ -515,7 +491,7 @@ function appelAnthropic_(modele, meta, systeme) {
     muteHttpExceptions: true
   };
 
-  var reponse = fetchAvecRetry_('https://api.anthropic.com/v1/messages', options, modele);
+  var reponse = fetchAvecRetry_('gemini', options, modele);
   if (!reponse) return null;
 
   var code = reponse.getResponseCode();
@@ -563,10 +539,7 @@ function appelAnthropicTexte_(modele, systeme, contenu, maxTokens) {
   var options = {
     method: 'post',
     contentType: 'application/json',
-    headers: {
-      'x-api-key': cleLlm_(modele),
-      'anthropic-version': '2023-06-01'
-    },
+    headers: {},
     payload: JSON.stringify(avecReglages_({
       model: modele,
       max_tokens: maxTokens || CONFIG.LLM_MAX_TOKENS,
@@ -576,7 +549,7 @@ function appelAnthropicTexte_(modele, systeme, contenu, maxTokens) {
     muteHttpExceptions: true
   };
 
-  var reponse = fetchAvecRetry_('https://api.anthropic.com/v1/messages', options, modele);
+  var reponse = fetchAvecRetry_('gemini', options, modele);
   if (!reponse) return null;
 
   var code = reponse.getResponseCode();
@@ -636,23 +609,21 @@ function noterEchecReseau_(modele) {
  */
 function fetchAvecRetry_(url, options, modele) {
   if (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()) return null;
-  // Fournisseur choisi par le NOM du modèle (ADR-0073) : Gemini est traduit à la frontière réseau,
-  // tout le reste du moteur continue de parler « format Anthropic ».
   if (estModeleGemini_(modele)) return fetchGemini_(options, modele, fetchBrut_);
-  return fetchBrut_(url, options, modele);
+  journalErreur_('LLM', 'Modèle non-Gemini refusé (chemin Anthropic purgé) : ' + modele);
+  return null;
 }
 
 /**
  * Un appel UNIQUE, sans retry, qui LÈVE sur exception réseau (comme `UrlFetchApp.fetch`). Pour les
- * sites qui gèrent eux-mêmes l'échec (mini-check du pré-filtre). Gemini y est traduit comme dans
- * `fetchAvecRetry_`.
+ * sites qui gèrent eux-mêmes l'échec (mini-check du pré-filtre). Gemini uniquement (Anthropic purgé).
  */
 function fetchLlmDirect_(url, options, modele) {
   if (typeof budgetMaxAtteint_ === 'function' && budgetMaxAtteint_()) return null;
   if (estModeleGemini_(modele)) {
     return fetchGemini_(options, modele, function (u, o) { return UrlFetchApp.fetch(u, o); });
   }
-  return UrlFetchApp.fetch(url, options);
+  throw new Error('Modèle non-Gemini refusé (chemin Anthropic purgé) : ' + modele);
 }
 
 /** Transport brut avec retry (le corps historique de `fetchAvecRetry_`). */

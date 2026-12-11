@@ -1,7 +1,7 @@
 /**
- * firebase-config.test.ts — la configuration Firebase tient ses promesses (ADR-0078) : chaque route de session de Hosting
- * pointe une fonction qui EXISTE, le coût est borné, aucun secret ni adresse dans le dépôt, les en-têtes de sécurité de
- * Vercel sont repris. Lit les fichiers tels qu'ils sont : une route renommée d'un seul côté rougit ici.
+ * firebase-config.test.ts — Vérifie l'unification Firebase Hosting -> Cloud Run `driveai-proxy`
+ * (us-central1) : routes OAuth + `/api/**`, repli SPA en dernier, aucune ancienne `functions` / Vercel,
+ * et présence des en-têtes de sécurité.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -11,51 +11,46 @@ import { resolve } from 'node:path';
 const racine = resolve(__dirname, '../..');
 const lire = (p: string) => readFileSync(resolve(racine, p), 'utf8');
 const firebase = JSON.parse(lire('firebase.json')) as {
-  hosting: { public: string; rewrites: Array<{ source: string; destination?: string; function?: { functionId: string; region: string } }>;
-    headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }> };
-  functions: Array<{ source: string }>;
+  hosting: {
+    public: string;
+    rewrites: Array<{ source: string; destination?: string; run?: { serviceId: string; region: string } }>;
+    headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+  };
+  functions?: unknown;
 };
-const index = lire('functions/src/index.ts');
-const ROUTES = ['login', 'callback', 'refresh', 'logout', 'config', 'sante'];
 
-describe('firebase.json', () => {
-  it('sert app/dist et déclare le dossier functions', () => {
+describe('firebase.json unifié (Cloud Run driveai-proxy)', () => {
+  it('sert app/dist et ne déclare plus de legacy functions', () => {
     expect(firebase.hosting.public).toBe('app/dist');
-    expect(firebase.functions[0].source).toBe('functions');
+    expect(firebase.functions).toBeUndefined();
   });
-  it('chaque route /api/<nom> pointe une fonction exportée par index.ts, dans la région déclarée', () => {
-    for (const nom of ROUTES) {
-      const r = firebase.hosting.rewrites.find((x) => x.source === `/api/${nom}`);
-      expect(r?.function?.functionId, nom).toBe(`${nom}Fn`);
-      expect(index).toContain(`export const ${nom}Fn = onRequest(`);
-      expect(r?.function?.region).toBe('us-central1');
+
+  it('route /.well-known/oauth-* et /api/** vers driveai-proxy en us-central1', () => {
+    const attendues = [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/api/mcp',
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-*',
+      '/api/**',
+    ];
+    for (const source of attendues) {
+      const r = firebase.hosting.rewrites.find((x) => x.source === source);
+      expect(r?.run, source).toEqual({ serviceId: 'driveai-proxy', region: 'us-central1' });
     }
-    expect(index).toContain("region: 'us-central1'");
   });
-  it('le repli SPA est la DERNIÈRE règle (sinon il avalerait les routes /api)', () => {
+
+  it('le repli SPA est la DERNIÈRE règle (sinon il avalerait /api/**)', () => {
     const regles = firebase.hosting.rewrites;
     expect(regles[regles.length - 1]).toEqual({ source: '**', destination: '/index.html' });
   });
-  it('reprend les en-têtes de sécurité de vercel.json', () => {
-    const vercel = JSON.parse(lire('vercel.json')) as { headers: Array<{ headers: Array<{ key: string; value: string }> }> };
-    const repris = firebase.hosting.headers.find((h) => h.source === '**')!.headers;
-    for (const h of vercel.headers[0].headers) expect(repris).toContainEqual(h);
-  });
-});
 
-describe('coût borné et secrets', () => {
-  it('maxInstances bas et mémoire minimale sur toutes les fonctions (options globales)', () => {
-    expect(index).toMatch(/setGlobalOptions\(\{[^}]*maxInstances: [12]\b/);
-    expect(index).toMatch(/memory: '256MiB'/);
-  });
-  it('au plus 6 secrets (les 6 versions gratuites de Secret Manager), jamais de valeur dans le dépôt', () => {
-    const secrets = [...index.matchAll(/defineSecret\('([A-Z_]+)'\)/g)].map((m) => m[1]);
-    expect(secrets.sort()).toEqual(['COOKIE_SECRET', 'GOOGLE_CLIENT_SECRET', 'WEBAPP_SECRET']);
-    expect(lire('.gitignore')).toMatch(/^\.env\.\*$/m);
-    expect(index).not.toMatch(/process\.env/);
-  });
-  it('functions/ ne dépend que de firebase-* (le gain du portage : aucune dépendance de plus)', () => {
-    const pkg = JSON.parse(lire('functions/package.json')) as { dependencies: Record<string, string> };
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['firebase-admin', 'firebase-functions']);
+  it('conserve les en-têtes de sécurité obligatoires + domaines Firestore/Firebase Auth', () => {
+    const entetes = firebase.hosting.headers.find((h) => h.source === '**')!.headers;
+    const parCle = Object.fromEntries(entetes.map((h) => [h.key, h.value]));
+    expect(parCle['X-Content-Type-Options']).toBe('nosniff');
+    expect(parCle['X-Frame-Options']).toBe('DENY');
+    expect(parCle['Strict-Transport-Security']).toContain('max-age=31536000');
+    expect(parCle['Content-Security-Policy-Report-Only']).toContain('https://firestore.googleapis.com');
+    expect(parCle['Content-Security-Policy-Report-Only']).toContain('https://identitytoolkit.googleapis.com');
   });
 });

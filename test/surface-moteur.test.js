@@ -92,8 +92,6 @@ const CONTRAT = [
   // télémétrie coûts & quotas (C28-24) : rendu centralisé (tick finally), lu par l'app (PR3)
   'majTelemetrie_', 'lignesTelemetrie_', 'compteurFilsJour_',
   'lireBudgetMsJour_', 'ajouterBudgetMsJour_', 'estQuotaTickJourAtteint_', 'estBudgetRangementJourAtteint_',
-  // résumé hub (C28-27) : pré-calcul au tick finally (Main.gs) des 4 métriques du widget du hub
-  'majResumeHub_', 'compterMetriquesHub_', 'compterMetriquesHubBorne_', 'fenetreCouvre7j_', 'compterDossierRevue_', 'cleDocumentIndex_', 'tsCellule_',
   'compterRestantMigration_', 'compterRestantReanalyse_', 'compterCampagneDossier_',
   'majCompteurCampagne_', 'finaliserCompteurCampagne_',
   'exporterTexteNatif_', 'exportNatifMime_', // natifs Google lisibles (R3)
@@ -122,7 +120,7 @@ const CONTRAT = [
   'trierFilsGmail_', 'trierFil_', 'decisionTri_', 'heuristiquePhishing_', 'adresseExpediteur_',
   'texteSanteTriDegrade_',
   'poserOperationCourante_', 'operationCourante_', 'fusionnerOps_', 'ventilationCoutMois_',
-  'lignesCouts_', 'majCouts_', 'usageRunOpsSnapshot_', 'lireResumeHubPersiste_',
+  'lignesCouts_', 'majCouts_', 'usageRunOpsSnapshot_',
   'communVehiculeDepuisSource_', 'communVehiculeDuNom_', 'estLocationVehicule_',
   'normaliserLibelle_', 'parserMiniCategorie_', 'miniCategorie_', 'triApprisCache_', 'apprendreTri_',
   'reinitialiserTriApprisCache_', 'libellesUtilisateur_', 'reinitialiserLibellesCache_',
@@ -325,6 +323,8 @@ const CONTRAT = [
   'executerRegleCopilote_', 'lireReglesCopilote_', 'appliquerReglesGmail_',
   'appliquerReglesDriveCopilote_', 'incrementerValidationRegle_', 'regleEstInterditeQR_',
   'actionCopiloteQuestion_', 'actionCopiloteRegle_',
+  // Miroir Firestore (ADR-0007, cloudrun/proxy)
+  'construireSnapshotMiroirPure_', 'construireSnapshotMiroir_', 'notifierMiroirCloudRun_', 'estSanctuaireMiroir_',
 ];
 
 test('surface du moteur : toutes les fonctions du contrat interne sont définies', () => {
@@ -351,7 +351,11 @@ test('surface du moteur : les fonctions RETIRÉES par l\'audit ne reviennent pas
     'traiterIntentionsMail_', 'armerOuLeverRetardIntentions_', 'marquerCoupeIntentions_', 'lireRetardIntentions_',
     'balayerNouveauxMails_', 'balayerArriereHistorique_', 'traiterMessagePourIntentions_', 'marquerMailImportant_',
     'miniCheckMail_', 'parserMiniCheck_', 'intentionsSuspendues_', 'pageFilsActions_',
-    'referentielViseUneSource_', 'dossiersVisesParEntites_']; // ADR-0060 : la garde « une entité vise la source » était vraie à vie ; find-only à la place
+    'referentielViseUneSource_', 'dossiersVisesParEntites_',
+    // Hubperso & Anthropic HTTP purgés lors de l'unification écosystème
+    'majResumeHub_', 'actionHubSummary_', 'lireResumeHubPersiste_', 'missionsPourHub_', 'compterMetriquesHub_',
+    'compterMetriquesHubBorne_', 'fenetreCouvre7j_', 'compterDossierRevue_', 'cleDocumentIndex_', 'tsCellule_',
+    'getCleAnthropic_']; // ADR-0060 : la garde « une entité vise la source » était vraie à vie ; find-only à la place
   const revenues = retirees.filter((nom) => typeof ctx[nom] === 'function');
   assert.deepStrictEqual(revenues, [], `retirées mais présentes : ${revenues.join(', ')}`);
 });

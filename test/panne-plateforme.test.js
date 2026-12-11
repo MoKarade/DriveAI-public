@@ -31,12 +31,12 @@ test('detecterPannePlateforme_ : erreurs NORMALES → pas une panne de compte', 
 /* ---------- LLM : panne signalée UNE fois, appels suivants sans réseau ---------- */
 
 function ctxLlm() {
-  const c = load(['Config.gs', 'Llm.gs']);
+  const c = load(['Config.gs', 'Llm.gs', 'Gemini.gs']);
   const calls = { fetch: 0, journaux: [] };
   c.journalErreur_ = (s, m) => calls.journaux.push(m);
   c.journalInfo_ = () => {};
   c.exemplesFewShot_ = () => '';
-  c.getCleAnthropic_ = () => 'k';
+  c.getCleGemini_ = () => 'k';
   c.enregistrerUsage_ = () => {};
   c.tronquer_ = (t) => t;
   c.UrlFetchApp = {
@@ -51,18 +51,18 @@ function ctxLlm() {
   return { c, calls };
 }
 
-test('appelAnthropic_ : crédit épuisé → panne signalée UNE fois, appels suivants SANS réseau', () => {
+test('appelAnthropic_ (Gemini) : crédit épuisé → panne signalée UNE fois, appels suivants SANS réseau', () => {
   const { c, calls } = ctxLlm();
-  assert.strictEqual(c.appelAnthropic_('claude-haiku-5-5', { nomFichier: 'a.pdf' }), null);
+  assert.strictEqual(c.appelAnthropic_('gemini-3.5-flash-lite', { nomFichier: 'a.pdf' }), null);
   assert.strictEqual(calls.fetch, 1);
   assert.strictEqual(c.estPannePlateforme_(), true);
-  // 2ᵉ appel du même run (ex. fallback Sonnet, doc suivant) : échec rapide, AUCUN fetch de plus.
-  assert.strictEqual(c.appelAnthropic_('claude-sonnet-5-5', { nomFichier: 'b.pdf' }), null);
+  // 2ᵉ appel du même run (ex. fallback grand modèle, doc suivant) : échec rapide, AUCUN fetch de plus.
+  assert.strictEqual(c.appelAnthropic_('gemini-4-hydrogen', { nomFichier: 'b.pdf' }), null);
   assert.strictEqual(calls.fetch, 1);
   assert.strictEqual(calls.journaux.filter((j) => j.includes('PANNE DE COMPTE')).length, 1);
   // Run suivant : re-sonde (le fetch repart).
   c.reinitialiserPannePlateforme_();
-  c.appelAnthropic_('claude-haiku-5-5', { nomFichier: 'c.pdf' });
+  c.appelAnthropic_('gemini-3.5-flash-lite', { nomFichier: 'c.pdf' });
   assert.strictEqual(calls.fetch, 2);
 });
 
@@ -135,14 +135,13 @@ test('signalerRetablissement_ : un appel 200 efface la panne persistée et le jo
   const { c, calls } = ctxPersistance({ DriveAI_LLM_PANNE: String(Date.now() - 2 * 60 * 60 * 1000) });
   c.chargerPannePlateforme_(); // fenêtre écoulée → run de re-sonde
   c.exemplesFewShot_ = () => '';
-  c.getCleAnthropic_ = () => 'k';
   c.enregistrerUsage_ = () => {};
   c.tronquer_ = (t) => t;
-  c.UrlFetchApp = { fetch: () => ({
+  c.fetchAvecRetry_ = () => ({
     getResponseCode: () => 200,
     getContentText: () => JSON.stringify({ content: [{ type: 'text', text: '{"domaine":"02 · Finances","confiance":0.9,"sensible":false}' }] }),
-  }) };
-  c.appelAnthropic_('claude-haiku-5-5', { nomFichier: 'a.pdf' });
+  });
+  c.appelAnthropic_('gemini-3.5-flash-lite', { nomFichier: 'a.pdf' });
   assert.strictEqual(calls.props.DriveAI_LLM_PANNE, undefined); // effacée
   assert.ok(calls.journaux.some((j) => j.includes('RÉTABLI')));
 });

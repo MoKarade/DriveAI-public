@@ -5,13 +5,10 @@ set -uo pipefail
 ROOT="${1:-.}"
 
 required=(
-  CLAUDE.md README.md PLAN.md BACKLOG.md HANDOVER.md
+  GEMINI.md README.md PLAN.md BACKLOG.md HANDOVER.md firebase.json
   docs/ARCHITECTURE.md docs/TAXONOMY.md docs/NAMING.md docs/WORKFLOW.md docs/LESSONS.md docs/DEPLOIEMENT.md
-  .claude/settings.json
-  .claude/hooks/session-start.sh
-  .claude/hooks/mark-code-changed.sh
-  .claude/hooks/lesson-check.sh
-  .claude/agents/product-manager.md
+  cloudrun/proxy/server.mjs
+  cloudrun/proxy/mcp.mjs
   .github/workflows/ci.yml
 )
 

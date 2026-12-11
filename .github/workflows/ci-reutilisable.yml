@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       commande-portes:
-        description: "Commande des portes rapides (celle du CLAUDE.md : npm run portes)"
+        description: "Commande des portes rapides (celle du GEMINI.md : npm run portes)"
         type: string
         default: "npm run portes"
       commande-lourds:
@@ -24,7 +24,7 @@ on:
       commande-docs:
         description: "Contrôles de documentation légers, toujours exécutés (même en voie rapide)"
         type: string
-        default: "[ ! -f CLAUDE.md ] || node .github/ci/verifier-longueur.mjs CLAUDE.md; s1=$?; [ ! -d docs ] || node .github/ci/generer-index.mjs --verifier; s2=$?; [ $s1 -eq 0 ] && [ $s2 -eq 0 ]"
+        default: "[ ! -f GEMINI.md ] || node .github/ci/verifier-longueur.mjs GEMINI.md; s1=$?; [ ! -d docs ] || node .github/ci/generer-index.mjs --verifier; s2=$?; [ $s1 -eq 0 ] && [ $s2 -eq 0 ]"
       docs-lues-par-les-tests:
         description: "Documents LUS par des tests (un par ligne ou séparés par des virgules ; dossier = terminé par /) : jamais « docs », ils déclenchent tout. Littéral de l'appelant, jamais issu d'une PR."
         type: string

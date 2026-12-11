@@ -61,6 +61,7 @@ const TEL_FICTIF = /\b555[ .-]01\d\d\b/;
 const GPS = /-?\d{1,3}\.\d{5,}\s*,\s*-?\d{1,3}\.\d{5,}/g;
 const CODE_POSTAL = /\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] ?\d[ABCEGHJ-NPRSTV-Z]\d\b/g;
 const ID_DRIVE = /(?<![A-Za-z0-9_-])1[A-Za-z0-9_-]{27,43}(?![A-Za-z0-9_-])/g;
+const CLE_GOOGLE_API = /AIzaSy[A-Za-z0-9_-]{33}/g;
 
 function estIdDrive(s) {
   return /[0-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s) && !/^1[0-9a-f]{39}$/.test(s);
@@ -81,6 +82,7 @@ function scannerLigne(ligne, motsConnus, longueurs) {
   if (ligne.match(GPS)) trouve.push('coordonnées');
   for (const m of ligne.matchAll(CODE_POSTAL)) { void m; trouve.push('code postal'); }
   for (const m of ligne.matchAll(ID_DRIVE)) { if (estIdDrive(m[0])) trouve.push('identifiant Drive'); }
+  for (const m of ligne.matchAll(CLE_GOOGLE_API)) { void m; trouve.push('clé API Google'); }
   const w = mots(ligne);
   for (const n of longueurs) {
     for (let i = 0; i + n <= w.length; i++) {
@@ -160,6 +162,7 @@ test('le scan reconnaît chaque forme surveillée (et laisse passer le fictif)',
   assert.deepStrictEqual(cat('code H0H 0H0'), ['code postal']);
   assert.deepStrictEqual(cat('dossier 1Abcdefghij0123456789ABCDEFGHIJ_-x'), ['identifiant Drive']);
   assert.deepStrictEqual(cat('sha 1' + 'a'.repeat(39)), []);
+  assert.deepStrictEqual(cat('AIza' + 'Sy' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q'), ['clé API Google']);
   const connu = new Set([empreinte('mot secret')]);
   assert.deepStrictEqual(scannerLigne('un Mot-Secret ici', connu, [2, 1]), ['mot connu']);
 });

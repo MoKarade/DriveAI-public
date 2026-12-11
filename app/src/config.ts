@@ -91,14 +91,24 @@ export function lireConfig(): ConfigApp {
   return configMemoire;
 }
 
-function normaliserConfig(corps: Partial<ConfigApp>): ConfigApp | null {
-  if (!corps.spreadsheetId) return null;
-  return {
-    spreadsheetId: corps.spreadsheetId,
-    webappUrl: corps.webappUrl ?? '',
-    webappSecret: corps.webappSecret ?? '',
-    ...(corps.sentryDsn ? { sentryDsn: corps.sentryDsn } : {}),
-  };
+function normaliserConfig(corps: Partial<ConfigApp> & { ok?: boolean; firestoreDatabaseId?: string }): ConfigApp | null {
+  if (corps.spreadsheetId) {
+    return {
+      spreadsheetId: corps.spreadsheetId,
+      webappUrl: corps.webappUrl ?? '',
+      webappSecret: corps.webappSecret ?? '',
+      ...(corps.sentryDsn ? { sentryDsn: corps.sentryDsn } : {}),
+    };
+  }
+  if (corps.ok === true && corps.firestoreDatabaseId) {
+    return {
+      spreadsheetId: `firestore:${corps.firestoreDatabaseId}`,
+      webappUrl: corps.webappUrl ?? '',
+      webappSecret: corps.webappSecret ?? '',
+      ...(corps.sentryDsn ? { sentryDsn: corps.sentryDsn } : {}),
+    };
+  }
+  return null;
 }
 
 function lancerRevalidationArrierePlan(): void {

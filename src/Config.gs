@@ -803,17 +803,7 @@ var CONFIG = {
   // l'Index ENTIER (non borné, ~10 800 lignes et croissant) + le Journal ; à chaque tick (×288/j)
   // il domine le socle non budgété et retarde le heartbeat. Le widget n'a pas besoin d'être à la
   // minute — 15 min divisent le coût par ~3 sans perte perceptible.
-  // Retiré par ADR-0078 (hub supprimé, demande Marc 19/11/2026) : éteint l'étape `hub-resume`
-  // du tick pour éviter les lectures inutiles et l'erreur « Hub » au Journal (dossier revue absent).
-  HUB_RESUME_ACTIF: false,
-  HUB_RESUME_INTERVALLE_MS: 15 * 60 * 1000,
-  // FENÊTRE DE QUEUE du calcul cher (DriveAI#806) : le résumé ne relit plus l'Index ni le Journal en
-  // entier, seulement leurs N DERNIÈRES lignes (l'Index n'a que des ajouts : son coût grandissait
-  // sans fin). Si la fenêtre ne remonte pas jusqu'à 7 jours en arrière, ou ne contient aucun
-  // document classé, `compterMetriquesHubBorne_` relit l'onglet entier : une fenêtre trop petite
-  // coûte donc du temps, jamais un chiffre faux.
-  HUB_FENETRE_INDEX: 3000,
-  HUB_FENETRE_JOURNAL: 4000,
+  // Ancien résumé hub purgé : l'état du moteur est synchronisé vers Firestore `driveai`.
   // RETIRÉ 2026-08-05 (incident « rangement bloqué ») : le reset a matériellement fini sa migration
   // one-time (bacs `_TRI 2026` vides, `04` convergé) MAIS il ne se clôt JAMAIS seul sur un Drive
   // vivant — le rassemblement n'a aucun drapeau « domaine épuisé » (contrairement à la consolidation),
@@ -1859,30 +1849,18 @@ function avecReglages_(corps, modele) {
   return corps;
 }
 
-/**
- * Clé API Anthropic — lue depuis les Script Properties, jamais en dur.
- * @return {string}
- */
-function getCleAnthropic_() {
-  var cle = PropertiesService.getScriptProperties().getProperty('DriveAI_ANTHROPIC_KEY');
-  if (!cle) {
-    throw new Error('Clé API absente : définis DriveAI_ANTHROPIC_KEY dans les Script Properties.');
-  }
-  return cle;
-}
-
 /** Vrai pour un identifiant de modèle Gemini (ADR-0073). PURE. */
 function estModeleGemini_(modele) {
   return /^gemini-/.test(String(modele));
 }
 
 /**
- * Valeur de l'en-tête `x-api-key` des sites d'appel. Pour Gemini, la vraie clé est posée par
- * `fetchGemini_` (en-tête `x-goog-api-key`) : on rend '' ici pour qu'un site d'appel ne lève pas
- * quand la clé Anthropic n'existe plus (étape 5). Pour Anthropic : comportement inchangé (lève si absente).
+ * Compatibilité de signature : les modèles Gemini utilisent `DriveAI_GEMINI_KEY` dans `Gemini.gs`
+ * (en-tête `x-goog-api-key`). Tout modèle non-Gemini est refusé (chemin Anthropic purgé).
  */
 function cleLlm_(modele) {
-  return estModeleGemini_(modele) ? '' : getCleAnthropic_();
+  if (estModeleGemini_(modele)) return '';
+  throw new Error('Modèle non-Gemini refusé (chemin Anthropic purgé) : ' + modele);
 }
 
 /**

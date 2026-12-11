@@ -37,11 +37,10 @@ jobs:
       - name: La convention de compte-rendu n'a pas dérivé
         run: echo "97e36acba8770c9614b6295773267b9690d07bc5bcd130b3bc0d03da996ab62b  docs/COMPTE-RENDU.md" | sha256sum -c -
 
-      # DOCUMENTATION LÉGÈRE (modeles/docs de l'Atelier) : CLAUDE.md <= 60 lignes / 10 Ko (le texte complet vit dans docs/claude/), docs/INDEX.md à jour, correspondances valides.
-      # Les copies des contrôles vivent sous .github/ci (chemin sensible : Mergify, .mergify.yml, ne les fusionne jamais).
-      - name: Documentation légère (CLAUDE.md court, INDEX à jour)
+      # DOCUMENTATION LÉGÈRE : GEMINI.md <= 60 lignes / 10 Ko, docs/INDEX.md à jour, correspondances valides.
+      - name: Documentation légère (GEMINI.md court, INDEX à jour)
         run: |
-          node .github/ci/verifier-longueur.mjs CLAUDE.md
+          node .github/ci/verifier-longueur.mjs GEMINI.md
           node .github/ci/generer-index.mjs --verifier
 
       - name: JSON parseable
@@ -77,9 +76,6 @@ jobs:
 
       - name: Fichiers de référence présents
         run: bash .github/scripts/check-structure.sh .
-
-      - name: Frontmatter des agents
-        run: bash .github/scripts/check-agents.sh .
 
   test:
     name: Tests unitaires (logique pure)
@@ -250,8 +246,11 @@ jobs:
       - name: Dépendances (npm ci, lockfile committé)
         working-directory: app
         run: npm ci --ignore-scripts # [CI-IGNORE-SCRIPTS] (voir job `app`)
-      # Périmètre : app/ ET les fonctions Vercel de api/ (couvertes par les tests de app/test).
+      # Périmètre : app/ et cloudrun/proxy/.
       # Le moteur Apps Script (src/*.gs) garde son filet à lui : job « Tests unitaires ».
+      - name: Tests proxy Cloud Run
+        working-directory: cloudrun/proxy
+        run: npm test
       - name: Portes qualité (cliquet)
         working-directory: app
         run: node qualite/portes.mjs

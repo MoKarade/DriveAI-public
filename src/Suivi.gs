@@ -88,7 +88,6 @@ var REGISTRE_OPERATIONS = [
   { cle: 'sante', libelle: 'Santé (heartbeat)', unite: '', type: 'observabilite' },
   { cle: 'progression', libelle: 'Progression (cet onglet)', unite: '', type: 'observabilite' },
   { cle: 'telemetrie', libelle: 'Télémétrie coûts & quotas', unite: '', type: 'observabilite' },
-  { cle: 'hub-resume', libelle: 'Résumé hub (widget)', unite: '', type: 'observabilite' },
   { cle: 'historique-vrac', libelle: 'Historique quotidien du vrac', unite: 'domaines', type: 'observabilite' },
   { cle: 'journal-borne', libelle: 'Rotation du Journal', unite: '', type: 'observabilite' }
 ];

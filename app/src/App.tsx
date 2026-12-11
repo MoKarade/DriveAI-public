@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { chargerConfigServeur, lireConfig } from './config';
 import { brancherSentry } from './sentry';
 import { seConnecter, estConnecte, seDeconnecter, abonnerSessionExpiree, tenterRestaurationSession } from './google';
+import { ecouterAuthFirebase, firebaseEstConfigure } from './services/firebaseClient';
 import { FournisseurEtat, useEtatGlobal } from './etatGlobal';
 import { BanniereErreur } from './composants/UI';
 import { Icone, NomIcone } from './composants/Icone';
@@ -100,6 +101,22 @@ export function App() {
     };
     window.addEventListener('driveai:config-revoquee', surRevocation);
     return () => window.removeEventListener('driveai:config-revoquee', surRevocation);
+  }, []);
+
+  // Synchronise l'état Firebase Auth SSO (OWNER_UID + email_verified) si Firebase est configuré.
+  useEffect(() => {
+    if (!firebaseEstConfigure()) return;
+    return ecouterAuthFirebase((user, autorise) => {
+      if (user && autorise) {
+        setConnecte(true);
+      } else if (user && !autorise) {
+        seDeconnecter();
+        effacerCachesSessionApp();
+        setConnecte(false);
+        setPret(false);
+        setErreur(t('configIndisponible', langueCourante()));
+      }
+    });
   }, []);
 
   // Restauration SILENCIEUSE au chargement (C28-14) : le cookie HttpOnly de session (posé au

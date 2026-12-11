@@ -69,7 +69,7 @@ test('stabilite-quotas : rangement borné à 90s/tick ne bloque plus intake-depo
     'dequarantainerLignes_', 'seedEntitesMarc_', 'creerDossiersEntitesValidees_',
     'appliquerCurationEntites_', 'appliquerRelancesQuarantaine_', 'lireEtAppliquerCorrections_',
     'appliquerCorrectionsManuelles_', 'majProgressions_', 'majTelemetrie_', 'majCouts_',
-    'majResumeHub_', 'majHistoriqueVrac_', 'majValidationDoublons_', 'bornerJournal_',
+    'majHistoriqueVrac_', 'majValidationDoublons_', 'bornerJournal_',
     'majProgressionsFinTick_', 'flushUsage_', 'traiterGmail_', 'apprendreFiche_',
     'traiterGmailHistorique_', 'appliquerMigrationTaxonomie_', 'appliquerReanalyseCiblee_',
     'appliquerDryRunV2_', 'appliquerComparaisonV2_', 'retournerOrphelinsDoublons_',

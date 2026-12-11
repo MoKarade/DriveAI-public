@@ -47,11 +47,10 @@ test('estModeleGemini_ : par le NOM du modèle, rien d\'autre', () => {
   assert.strictEqual(c.estModeleGemini_(undefined), false);
 });
 
-test('cleLlm_ : Gemini ne demande JAMAIS la clé Anthropic (elle peut ne plus exister) ; Claude oui', () => {
+test('cleLlm_ : Gemini retourne "" sans clé Anthropic ; un modèle non-Gemini est refusé (Anthropic purgé)', () => {
   const c = ctx();
-  c.getCleAnthropic_ = () => { throw new Error('clé Anthropic absente'); };
   assert.strictEqual(c.cleLlm_('gemini-3.8-flash'), '');
-  assert.throws(() => c.cleLlm_('claude-haiku-5-5'), /absente/);
+  assert.throws(() => c.cleLlm_('claude-haiku-5-5'), /purgé/);
 });
 
 test('CONFIG : bascule 100 % Gemini active (3.5 Flash-Lite + 4 Hydrogen) sans modèle Claude actif', () => {
@@ -174,29 +173,28 @@ test('fetchAvecRetry_ : un modèle Gemini part chez Google, clé en EN-TÊTE (ja
   assert.strictEqual(data.usage.input_tokens, 10);
 });
 
-test('fetchAvecRetry_ : un modèle Claude part TOUJOURS chez Anthropic, inchangé (retry compris)', () => {
-  const vus = [];
-  let n = 0;
-  const c = ctx({ Utilities: { sleep: () => {} }, UrlFetchApp: { fetch: (url, o) => { vus.push({ url, o }); n++; return reponseHttp(n === 1 ? 529 : 200, { content: [] }); } } });
-  const rep = c.fetchAvecRetry_('https://api.anthropic.com/v1/messages', { method: 'post', headers: { 'x-api-key': 'k' }, payload: '{}' }, 'claude-haiku-5-5');
-  assert.strictEqual(vus[0].url, 'https://api.anthropic.com/v1/messages');
-  assert.strictEqual(vus[0].o.headers['x-api-key'], 'k');
-  assert.strictEqual(vus.length, 2, 'un 529 est rejoué une fois, comme avant');
-  assert.strictEqual(rep.getResponseCode(), 200);
+test('fetchAvecRetry_ : un modèle non-Gemini échoue fermé sans aucun appel réseau (Anthropic purgé)', () => {
+  let reseau = 0;
+  const c = ctx({ Utilities: { sleep: () => {} }, UrlFetchApp: { fetch: () => { reseau++; return reponseHttp(200, {}); } } });
+  const rep = c.fetchAvecRetry_('gemini', { method: 'post', payload: '{}' }, 'claude-haiku-5-5');
+  assert.strictEqual(rep, null);
+  assert.strictEqual(reseau, 0);
 });
 
-test('fetchAvecRetry_ : réseau mort sur un modèle Gemini → null et échec systémique compté, comme pour Claude', () => {
+test('fetchAvecRetry_ : réseau mort sur un modèle Gemini → null et échec systémique compté', () => {
   const c = ctx({ PropertiesService: propriete('DriveAI_GEMINI_KEY', 'k'), UrlFetchApp: { fetch: () => { throw new Error('DNS'); } } });
   c.reinitialiserPannePlateforme_();
   assert.strictEqual(c.fetchAvecRetry_('u', { payload: CORPS_MIN }, 'gemini-3.5-flash-lite'), null);
 });
 
-test('fetchLlmDirect_ : sans retry, LÈVE sur exception réseau (le pré-filtre gère lui-même l\'échec) ; Gemini traduit', () => {
+test('fetchLlmDirect_ : sans retry, LÈVE sur exception réseau ; non-Gemini refusé sans réseau', () => {
+  let reseau = 0;
   const c = ctx({
     PropertiesService: propriete('DriveAI_GEMINI_KEY', 'k'),
-    UrlFetchApp: { fetch: () => { throw new Error('DNS'); } },
+    UrlFetchApp: { fetch: () => { reseau++; throw new Error('DNS'); } },
   });
-  assert.throws(() => c.fetchLlmDirect_('https://api.anthropic.com/v1/messages', { payload: '{}' }, 'claude-haiku-5-5'), /DNS/);
+  assert.throws(() => c.fetchLlmDirect_('gemini', { payload: '{}' }, 'claude-haiku-5-5'), /purgé/);
+  assert.strictEqual(reseau, 0);
   assert.throws(() => c.fetchLlmDirect_('u', { payload: CORPS_MIN }, 'gemini-3.5-flash-lite'), /DNS/);
 });
 
@@ -250,7 +248,7 @@ test('detecterPannePlateforme_ : crédit prépayé épuisé (402), clé invalide
   assert.strictEqual(c.detecterPannePlateforme_(429, 'RESOURCE_EXHAUSTED'), false, '429 reste une série systémique, pas une panne immédiate');
 });
 
-test('signalerPannePlateforme_ : le message dit où recharger — Gemini pour un modèle Gemini, Anthropic sinon', () => {
+test('signalerPannePlateforme_ : le message dit où recharger (Gemini uniquement)', () => {
   const messages = [];
   const c = ctx({ PropertiesService: propriete('x', null) });
   c.journalErreur_ = (s, m) => messages.push(m);
@@ -258,9 +256,6 @@ test('signalerPannePlateforme_ : le message dit où recharger — Gemini pour un
   c.signalerPannePlateforme_(402, 'Payment Required', 'gemini-3.8-flash');
   assert.match(messages[0], /DriveAI_GEMINI_KEY/);
   assert.ok(!/console\.anthropic\.com/.test(messages[0]));
-  c.reinitialiserPannePlateforme_();
-  c.signalerPannePlateforme_(400, 'credit balance', 'claude-haiku-5-5');
-  assert.match(messages[1], /Anthropic/);
 });
 
 /* ---------- de bout en bout, par les fonctions du moteur ---------- */
@@ -405,23 +400,15 @@ test('lireCoutMois_ / coutDollarsDelta_ / syntheseCoutMois_ : un mois enregistr�
 
 /* ---------- verrous de source ---------- */
 
-test('VERROU : aucun site d\'appel ne lit la clé Anthropic en direct — tous passent par cleLlm_ (sinon Gemini seul planterait)', () => {
-  const hors = [];
+test('VERROU : zéro chemin HTTP Anthropic (api.anthropic.com / getCleAnthropic_) dans src/*.gs', () => {
+  const restes = [];
   for (const f of fs.readdirSync(SRC).filter((x) => x.endsWith('.gs'))) {
     const txt = fs.readFileSync(path.join(SRC, f), 'utf8');
-    if (!txt.includes('api.anthropic.com/v1/messages')) continue;
-    if (/'x-api-key':\s*getCleAnthropic_\(\)/.test(txt)) hors.push(f);
+    if (txt.includes('api.anthropic.com') || txt.includes('getCleAnthropic_') || txt.includes('DriveAI_ANTHROPIC_KEY')) {
+      restes.push(f);
+    }
   }
-  assert.deepStrictEqual(hors, []);
-});
-
-test('VERROU : tout appel LLM passe par fetchAvecRetry_ ou fetchLlmDirect_ — aucun UrlFetchApp direct vers Anthropic', () => {
-  const hors = [];
-  for (const f of fs.readdirSync(SRC).filter((x) => x.endsWith('.gs'))) {
-    const txt = fs.readFileSync(path.join(SRC, f), 'utf8');
-    if (/UrlFetchApp\.fetch\(\s*'https:\/\/api\.anthropic\.com/.test(txt)) hors.push(f);
-  }
-  assert.deepStrictEqual(hors, []);
+  assert.deepStrictEqual(restes, []);
 });
 
 test('VERROU : la clé Gemini n\'est jamais écrite en dur ni dans une URL ; aucun scope OAuth ajouté par cette étape', () => {
@@ -477,20 +464,9 @@ test('F13 — production 100 % Gemini sans DriveAI_ANTHROPIC_KEY : pipeline V2 +
   assert.strictEqual(urls.length, 2, 'zéro appel réseau quand DriveAI_GEMINI_KEY est absente');
 });
 
-test('Config.gs — getCleAnthropic_() lève si absente et cleLlm_() retourne "" pour Gemini sans clé Anthropic', () => {
-  const props = {};
-  const c = load(['Config.gs'], {
-    PropertiesService: {
-      getScriptProperties: () => ({
-        getProperty: (k) => (k in props ? props[k] : null),
-      }),
-    },
-  });
-  assert.throws(() => c.getCleAnthropic_(), /DriveAI_ANTHROPIC_KEY/);
-  assert.throws(() => c.cleLlm_('claude-sonnet-5-5'), /DriveAI_ANTHROPIC_KEY/);
+test('Config.gs — getCleAnthropic_ est purgé et cleLlm_() retourne "" pour Gemini', () => {
+  const c = load(['Config.gs']);
+  assert.strictEqual(c.getCleAnthropic_, undefined);
+  assert.throws(() => c.cleLlm_('claude-sonnet-5-5'), /purgé/);
   assert.strictEqual(c.cleLlm_('gemini-3.5-flash-lite'), '');
-
-  props.DriveAI_ANTHROPIC_KEY = 'k';
-  assert.strictEqual(c.getCleAnthropic_(), 'k');
-  assert.strictEqual(c.cleLlm_('claude-sonnet-5-5'), 'k');
 });

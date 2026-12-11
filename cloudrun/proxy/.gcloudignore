@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!package.json
+!mcp.mjs
+!relais.mjs
+!server.mjs
+!mirror-sync.mjs
+!engines.bundle.mjs
+!mcp-core/
+!mcp-core/**

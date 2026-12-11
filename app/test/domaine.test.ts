@@ -1,42 +1,8 @@
 /**
- * domaine.test.ts — adresses publiques déduites de l'environnement (api/_domaine.ts), tâche #468.
- * Aucun domaine n'est écrit en dur : ni le code ni ces tests ne nomment le vrai.
+ * domaine.test.ts — Vérifie le chargement de configuration `/api/config` côté client
+ * (`chargerConfigServeur` / `lireConfig`), compatible mode Sheet et mode Firestore Cloud Run.
  */
-
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { origineApp, origineHub } from '../../api/_domaine';
-
-const env = (vars: Record<string, string>) => vars as unknown as NodeJS.ProcessEnv;
-
-describe('origineApp', () => {
-  it('prend le domaine de production posé par Vercel, avec ou sans protocole', () => {
-    expect(origineApp(env({ VERCEL_PROJECT_PRODUCTION_URL: 'drive.exemple.com' }))).toBe('https://drive.exemple.com');
-    expect(origineApp(env({ VERCEL_PROJECT_PRODUCTION_URL: ' https://Drive.Exemple.com/ ' }))).toBe('https://drive.exemple.com');
-  });
-
-  it('rend \'\' sans variable, pour un domaine *.vercel.app ou une valeur qui n\'est pas un hôte', () => {
-    expect(origineApp(env({}))).toBe('');
-    expect(origineApp(env({ VERCEL_PROJECT_PRODUCTION_URL: 'projet-abc.vercel.app' }))).toBe('');
-    expect(origineApp(env({ VERCEL_PROJECT_PRODUCTION_URL: 'pirate.test/chemin?x=1' }))).toBe('');
-    expect(origineApp(env({ VERCEL_PROJECT_PRODUCTION_URL: 'localhost' }))).toBe('');
-  });
-});
-
-describe('origineHub', () => {
-  it('HUB_URL l\'emporte, sans barre finale', () => {
-    expect(origineHub(env({ HUB_URL: 'https://hub.test/', VERCEL_PROJECT_PRODUCTION_URL: 'drive.exemple.com' }))).toBe('https://hub.test');
-  });
-
-  it('sinon le domaine PARENT de l\'app', () => {
-    expect(origineHub(env({ VERCEL_PROJECT_PRODUCTION_URL: 'drive.exemple.com' }))).toBe('https://exemple.com');
-  });
-
-  it('échec fermé : jamais vercel.app (le jeton du hub ne part pas là), jamais un parent sans point', () => {
-    expect(origineHub(env({ VERCEL_PROJECT_PRODUCTION_URL: 'projet-abc.vercel.app' }))).toBe('');
-    expect(origineHub(env({ VERCEL_PROJECT_PRODUCTION_URL: 'exemple.com' }))).toBe('');
-    expect(origineHub(env({}))).toBe('');
-  });
-});
 
 describe('config (chargerConfigServeur / lireConfig)', () => {
   afterEach(() => {
@@ -71,5 +37,16 @@ describe('config (chargerConfigServeur / lireConfig)', () => {
     });
     expect(await chargerConfigServeur()).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('accepte la réponse Cloud Run `/api/config` (`{ ok: true, firestoreDatabaseId: "driveai" }`)', async () => {
+    vi.resetModules();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ok: true, appId: 'driveai', firestoreDatabaseId: 'driveai' }),
+    }));
+    const { lireConfig, chargerConfigServeur } = await import('../src/config');
+    expect(await chargerConfigServeur()).toBe(true);
+    expect(lireConfig().spreadsheetId).toBe('firestore:driveai');
   });
 });

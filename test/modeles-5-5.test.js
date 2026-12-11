@@ -59,14 +59,13 @@ test('tout appel à l\'API passe par avecReglages_, et aucun n\'envoie temperatu
   let appels = 0;
   for (const f of sources) {
     const txt = fs.readFileSync(path.join(SRC, f), 'utf8');
-    if (!txt.includes('api.anthropic.com/v1/messages')) continue;
+    if (!txt.includes("fetchAvecRetry_('gemini'")) continue;
     // Les corps JSON de l'API : `payload: JSON.stringify(avecReglages_(` ; un corps nu est refusé.
     const nus = txt.match(/payload: JSON\.stringify\((?!avecReglages_\()(?:\{\s*model:|corps\))/g) || [];
-    assert.deepStrictEqual(nus, [], f + ' : un corps d\'appel Anthropic part sans réglages');
+    assert.deepStrictEqual(nus, [], f + ' : un corps d\'appel LLM part sans réglages');
     appels += (txt.match(/avecReglages_\(/g) || []).length;
     assert.ok(!/\b(?:temperature|top_p|top_k|budget_tokens)\s*:/.test(txt), f + ' : paramètre rejeté par la 5.5');
   }
-  // 9 → 7 → 6 (ADR-0074) → 5 (ADR-0075 6b : le mini-check d'importance est parti avec Intentions.gs).
   assert.ok(appels >= 4, 'les quatre corps d\'appel (' + appels + ')');
 });
 

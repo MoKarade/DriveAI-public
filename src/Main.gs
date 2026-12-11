@@ -876,13 +876,6 @@ function tickDriveAI() {
         try { majTelemetrie_(); } catch (e) { journalErreur_('Télémétrie', 'MàJ télémétrie impossible : ' + e); }
         try { majCouts_(); } catch (e) { journalErreur_('Coûts', 'MàJ ventilation des coûts impossible : ' + e); }
       });
-      // Résumé hub (C28-27, retiré par ADR-0078 / CONFIG.HUB_RESUME_ACTIF) : les 4 métriques du widget
-      // du hub étaient pré-calculées ici une fois par tick ; désactivé tant que `HUB_RESUME_ACTIF`
-      // vaut false pour éviter les lectures inutiles et l'erreur « Hub » quand le dossier revue est absent.
-      etapeSuivie_('hub-resume',
-        [function () { return CONFIG.HUB_RESUME_ACTIF ? null : 'désactivée (CONFIG)'; }],
-        function () { majResumeHub_(); },
-        function (e) { journalErreur_('Hub', 'MàJ résumé hub impossible : ' + e); });
       // Historique QUOTIDIEN du vrac par domaine (demande Marc 2026-08-12) : I/O pur (comptage
       // Drive), jamais de LLM ⇒ budget TAIL (4,5 min), jamais le budget de tick 3 min. Une seule
       // sweep complète par jour, curseur reprenable sur plusieurs ticks si besoin ; ne mute rien,
@@ -916,6 +909,9 @@ function tickDriveAI() {
       // n'a pas à bouger). Enveloppée : un échec laisse l'heure du tick précédent, comme avant.
       try { majProgressionsFinTick_(); }
       catch (e) { journalErreur_('Progression', 'Rafraîchissement de fin de tick impossible : ' + e); }
+      // Miroir temps réel Cloud Run → Firestore `databases/driveai` (best-effort, métadonnées ADR-0007).
+      try { if (typeof notifierMiroirCloudRun_ === 'function') notifierMiroirCloudRun_(); }
+      catch (e) { journalErreur_('Miroir', 'Sync miroir Cloud Run impossible : ' + e); }
       // Flush du suivi C28-44 — EN DERNIER du finally (revue apps-script-quota PR1 : plus tôt, la
       // rotation du Journal ci-dessus perdrait son enregistrement de ce run) et JAMAIS auto-observé
       // (il ne peut pas s'enregistrer lui-même) : un échec ici laisse le persisté du tick précédent

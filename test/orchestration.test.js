@@ -542,26 +542,12 @@ test('accélération : les campagnes de RATTRAPAGE sont suspendues pendant le re
     'reorg : pas non plus un if inline resetEnCours_ ré-enveloppant le wrap (invariant négatif, les deux formes)');
 });
 
-test('accélération : majResumeHub_ est throttlé (il relisait l\'Index ENTIER à chaque tick)', () => {
+test('accélération : hub-resume purgé (plus de lecture Index/Journal pour le widget hub)', () => {
   const fs = require('fs');
   const path = require('path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'WebApp.gs'), 'utf8');
-  const i = src.indexOf('function majResumeHub_(');
-  const corps = src.slice(i, src.indexOf('\n}', i));
-  assert.ok(/HUB_RESUME_INTERVALLE_MS/.test(corps), 'le throttle doit être appliqué');
-  // Le marqueur ne se pose qu'APRÈS le calcul : une panne rejoue au tick suivant (jamais un
-  // « déjà fait » sur un calcul qui a échoué).
-  //
-  // ⚠️ La sonde ne cherche plus `JSON.stringify(etat)` mais le `setProperty` lui-même : la
-  // sérialisation est passée dans une variable quand le garde de taille est arrivé (ADR-0057),
-  // et la sonde littérale a alors échoué sur un code toujours CORRECT. Un test de structure
-  // mérite d'être aussi peu couplé que possible à la façon d'écrire — sinon il crie à chaque
-  // refactorisation et on prend l'habitude de le « réparer » sans lire ce qu'il affirme.
-  const posMarqueur = src.indexOf("DriveAI_HUB_MAJ_MS', String(Date.now())");
-  const posEcriture = src.indexOf("setProperty('DriveAI_HUB_SUMMARY'");
-  assert.ok(posEcriture !== -1, 'l\'écriture du résumé doit rester repérable dans le source');
-  assert.ok(posMarqueur > posEcriture,
-    'le marqueur de fraîcheur doit être posé APRÈS l\'écriture du résumé');
+  assert.strictEqual(src.indexOf('function majResumeHub_('), -1);
+  assert.strictEqual(src.indexOf('function actionHubSummary_('), -1);
 });
 
 test('ADR-0060 — chaque tag de mission appelé par Main.gs ou lu par Journal.gs EXISTE dans tableMissions_', () => {
@@ -626,7 +612,7 @@ test('INVENTAIRE des étapes : chaque `etapeSuivie_` a un budget QUOTIDIEN class
   [
     'rejeu-version', 'dequarantaine', 'seed-entites', 'entites-auto-validation', 'entites-dossiers',
     'entites-curation', 'relances-quarantaine', 'corrections', 'intake-gmail', 'intake-depots',
-    'intake-partages', 'tri-gmail', 'fiche-apprentissage', 'reorg', 'copilote', 'hub-resume', 'journal-borne',
+    'intake-partages', 'tri-gmail', 'fiche-apprentissage', 'reorg', 'copilote', 'journal-borne',
     'progression', 'sante', 'telemetrie',
   ].forEach((n) => { CLASSEES[n] = { exception: FLUX }; });
 
@@ -708,7 +694,7 @@ function ctxTickMain(opts) {
     'dequarantainerLignes_', 'seedEntitesMarc_', 'creerDossiersEntitesValidees_',
     'appliquerCurationEntites_', 'appliquerRelancesQuarantaine_', 'lireEtAppliquerCorrections_',
     'appliquerCorrectionsManuelles_', 'appliquerRangementInitial_', 'executerEtapeCopilote_', 'majProgressions_',
-    'majTelemetrie_', 'majCouts_', 'majResumeHub_', 'majHistoriqueVrac_',
+    'majTelemetrie_', 'majCouts_', 'majHistoriqueVrac_',
     'majValidationDoublons_', 'bornerJournal_', 'majProgressionsFinTick_', 'flushUsage_',
   ]) {
     c[fn] = () => {};
@@ -749,21 +735,12 @@ test('tickDriveAI() : verrou occupé → skip sans releaseLock ; panne API R2 �
   assert.ok('DriveAI_LAST_TICK' in r2.props, 'heartbeat écrit dans finally');
 });
 
-test('hub-resume : éteint par CONFIG.HUB_RESUME_ACTIF (ADR-0078) sans appeler majResumeHub_()', () => {
-  let appelsHub = 0;
+test('hub-resume : purgé de Config.gs, Main.gs et WebApp.gs', () => {
   const eteint = ctxTickMain({ pannePlateforme: true });
-  eteint.c.majResumeHub_ = () => { appelsHub++; };
+  assert.strictEqual(eteint.c.CONFIG.HUB_RESUME_ACTIF, undefined);
+  assert.strictEqual(eteint.c.majResumeHub_, undefined);
   eteint.c.tickDriveAI();
-  assert.strictEqual(eteint.c.CONFIG.HUB_RESUME_ACTIF, false);
-  assert.strictEqual(appelsHub, 0, 'majResumeHub_ ne doit pas être appelée quand HUB_RESUME_ACTIF vaut false');
-  assert.ok(eteint.skips.some((s) => s.cle === 'hub-resume' && s.raison === 'désactivée (CONFIG)'));
-
-  const actif = ctxTickMain({ pannePlateforme: true });
-  actif.c.CONFIG.HUB_RESUME_ACTIF = true;
-  actif.c.majResumeHub_ = () => { appelsHub++; };
-  actif.c.tickDriveAI();
-  assert.strictEqual(appelsHub, 1, 'majResumeHub_ reste appelée quand HUB_RESUME_ACTIF vaut true');
-  assert.ok(!actif.skips.some((s) => s.cle === 'hub-resume'));
+  assert.ok(!eteint.skips.some((s) => s.cle === 'hub-resume'));
 });
 
 test('tri-gmail : continue de tourner en budget tail (4,5 min) même quand intake-gmail épuise le budget tick (3 min)', () => {

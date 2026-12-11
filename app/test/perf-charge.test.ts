@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createElement } from 'react';
 import { render, screen, waitFor, cleanup, act } from '@testing-library/react';
-import type { ReponseCopiloteQuestion, TourHistoriqueAssistant } from '../src/google';
+import type { TourHistoriqueAssistant } from '../src/google';
 
 type RepMock = { ok?: boolean; status: number; corps: unknown };
 
@@ -207,7 +207,7 @@ describe('google.ts — lirePlagesEnLot (values:batchGet) & poserQuestionCopilot
     expect(appels[1].url).toContain(`ranges=${encodeURIComponent("'Santé'!A2:A")}`);
     expect(appels[1].url).not.toContain(encodeURIComponent("'Réglages'!A2:B2"));
 
-    // poserQuestionCopilote envoie { question, historique } via postCopilote.
+    // poserQuestionCopilote passe par /api/ai/generate (0 appel copilote-question).
     appels.length = 0;
     const hist: TourHistoriqueAssistant[] = [
       { role: 'user', texte: 'Bonjour' },
@@ -215,28 +215,23 @@ describe('google.ts — lirePlagesEnLot (values:batchGet) & poserQuestionCopilot
     ];
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
       appels.push({ url, options });
-      const rep: ReponseCopiloteQuestion = {
-        ok: true,
-        reponse: 'Voici le bilan.',
-        llmUtilise: true,
-        modele: 'gemini-4-hydrogen',
-        visuel: {
-          type: 'graphique',
-          titre: 'Coûts',
-          variante: 'barre',
-          series: [{ label: 'intake', valeur: 0.4, ton: 'ok' }],
+      return creerReponse({
+        status: 200,
+        corps: {
+          ok: true,
+          model: 'gemini-2.5-flash',
+          response: { candidates: [{ content: { parts: [{ text: 'Voici le bilan.' }] } }] },
         },
-        actions: [{ type: 'ouvrir-vue', libelle: 'Voir État', params: { vue: 'etat' } }],
-      };
-      return creerReponse({ status: 200, corps: rep });
+      });
     }));
     const repQuestion = await poserQuestionCopilote('Montre un graphique budget', hist);
     expect(repQuestion.ok).toBe(true);
-    expect(repQuestion.visuel?.type).toBe('graphique');
-    expect(repQuestion.actions).toHaveLength(1);
+    expect(repQuestion.reponse).toBe('Voici le bilan.');
+    expect(appels[0]?.url).toBe('/api/ai/generate');
     const bodyEnvoye = JSON.parse(String(appels[0].options?.body));
-    expect(bodyEnvoye.question).toBe('Montre un graphique budget');
-    expect(bodyEnvoye.historique).toEqual(hist);
+    expect(bodyEnvoye.appId).toBe('driveai');
+    expect(bodyEnvoye.contents).toHaveLength(3);
+    expect(bodyEnvoye.contents[0].parts[0].text).toBe('Bonjour');
   });
 
   it('MODE_MOCK : lirePlagesEnLot lit plageMock et poserQuestionCopilote renvoie visuel adapté sans réseau', async () => {

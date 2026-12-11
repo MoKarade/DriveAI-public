@@ -14,6 +14,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { ReactNode } from 'react';
 import * as google from './google';
 import { LigneIndex, LigneProgression, dernierPassageDepuisSante, etatCourantIndex, interpreterIndex, interpreterProgression, interpreterSante } from './etat';
+import { firebaseEstConfigure } from './services/firebaseClient';
+import { abonnerMiroirDriveAI, type EtatMoteurMiroir } from './services/firestoreMirror';
 
 export interface DonneesEtat {
   index: LigneIndex[];       // état COURANT (dédoublonné) — les vues n'ont plus à le faire
@@ -381,7 +383,21 @@ export function FournisseurEtat({ children }: { children: ReactNode }) {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', surVisibilite);
     }
+    const unsubFirestore = firebaseEstConfigure()
+      ? abonnerMiroirDriveAI({
+          surEngine: (engine: EtatMoteurMiroir | null) => {
+            if (!engine?.sante?.length) return;
+            const prec = donneesRef.current;
+            if (!prec) return;
+            const santeRows = engine.sante.map((ligne) => [ligne]);
+            const suivant: DonneesEtat = { ...prec, santeBrut: santeRows };
+            donneesRef.current = suivant;
+            setDonnees(suivant);
+          },
+        })
+      : () => {};
     return () => {
+      unsubFirestore();
       clearInterval(tComplet);
       clearInterval(tVeille);
       if (typeof document !== 'undefined') {

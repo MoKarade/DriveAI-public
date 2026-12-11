@@ -189,11 +189,10 @@ test('budgetMsRun_ : abaissé aussi sous DRYRUN_CMP_ACTIF seul (comparaison 1↔
 
 /* ---------- Prompt caching (Vague 3) : le prompt SYSTÈME est un bloc `cache_control` ---------- */
 
-test('appelAnthropicV2_ : le prompt système part en bloc cache_control:ephemeral ; le contenu utilisateur reste hors cache', () => {
+test('appelAnthropicV2_ : le prompt système part en bloc text propre (sans cache_control Anthropic) ; le contenu utilisateur reste isolé', () => {
   const c = load(['Config.gs', 'Llm.gs'], { tronquer_: (s, n) => String(s == null ? '' : s).slice(0, n) });
   let payload = null;
   c.estPannePlateforme_ = () => false;
-  c.getCleAnthropic_ = () => 'clé-test';
   c.signalerRetablissement_ = () => {};
   c.enregistrerUsage_ = () => {}; // vit dans Cout.gs (non chargé ici)
   c.fetchAvecRetry_ = (url, options) => {
@@ -208,14 +207,12 @@ test('appelAnthropicV2_ : le prompt système part en bloc cache_control:ephemera
     };
   };
 
-  const out = c.appelAnthropicV2_('claude-sonnet-5-5', { nomFichier: 'a.pdf', extrait: 'texte' }, c.PROMPT_PASSE1, null);
+  const out = c.appelAnthropicV2_('gemini-4-hydrogen', { nomFichier: 'a.pdf', extrait: 'texte' }, c.PROMPT_PASSE1, null);
   assert.ok(out, 'la réponse est bien parsée');
-  // Le SYSTÈME (constant) est un tableau de blocs avec cache_control → mis en cache.
-  assert.ok(Array.isArray(payload.system), 'system est un tableau de blocs (pré-requis du cache_control)');
+  assert.ok(Array.isArray(payload.system), 'system est un tableau de blocs');
   assert.strictEqual(payload.system[0].type, 'text');
   assert.strictEqual(payload.system[0].text, c.PROMPT_PASSE1, 'le texte système est INCHANGÉ (mêmes règles)');
-  assert.deepStrictEqual(payload.system[0].cache_control, { type: 'ephemeral' });
-  // Le CONTENU utilisateur (variable par doc) reste une string simple — jamais caché (cache miss garanti).
+  assert.strictEqual(payload.system[0].cache_control, undefined);
   assert.strictEqual(typeof payload.messages[0].content, 'string');
   assert.ok(payload.messages[0].content.indexOf('a.pdf') !== -1);
 });

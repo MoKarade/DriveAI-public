@@ -455,7 +455,7 @@ test('majProgressionsFinTick_ (C28-60) : les étapes APRÈS `progression` montre
   const c = ctxFinTick({});
   const il_y_a_3h = Date.now() - 3 * 3600 * 1000;
   const tardives = Array.from(c.registreApresProgression_(), (o) => o.cle);
-  assert.deepStrictEqual(tardives, ['telemetrie', 'hub-resume', 'historique-vrac', 'journal-borne'],
+  assert.deepStrictEqual(tardives, ['telemetrie', 'historique-vrac', 'journal-borne'],
     'registre : exactement les étapes du finally qui suivent `progression`');
 
   // Tick précédent : toutes les étapes ont tourné il y a 3 h et sont persistées.
@@ -493,7 +493,7 @@ test('majProgressionsFinTick_ (C28-60) : les étapes APRÈS `progression` montre
 
 test('majProgressionsFinTick_ (C28-60) : forme d\'onglet inattendue → AUCUNE écriture (on ne devine pas où écrire)', () => {
   const c = ctxFinTick({});
-  const lignes = [['sante', 'x'], ['telemetrie', 'x'], ['tri-gmail', 'x'], ['hub-resume', 'x']];
+  const lignes = [['sante', 'x'], ['telemetrie', 'x'], ['tri-gmail', 'x'], ['historique-vrac', 'x']];
   const { f, ecritures } = faussePageProgression(lignes);
   c.feuille_ = () => f;
   c.majProgressionsFinTick_();

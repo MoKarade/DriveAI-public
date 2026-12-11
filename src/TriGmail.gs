@@ -560,7 +560,7 @@ function appelTriLlm_(systeme, contenu, maxTokens, douteSur4xx, modeleOpt) {
   var options = {
     method: 'post',
     contentType: 'application/json',
-    headers: { 'x-api-key': cleLlm_(modele), 'anthropic-version': '2023-06-01' },
+    headers: {},
     payload: JSON.stringify(avecReglages_({
       model: modele,
       max_tokens: maxTokens,
@@ -569,7 +569,7 @@ function appelTriLlm_(systeme, contenu, maxTokens, douteSur4xx, modeleOpt) {
     }, modele)),
     muteHttpExceptions: true
   };
-  var reponse = fetchAvecRetry_('https://api.anthropic.com/v1/messages', options, modele);
+  var reponse = fetchAvecRetry_('gemini', options, modele);
   if (!reponse) return null; // réseau mort après retry → transitoire
   var code = reponse.getResponseCode();
   if (code !== 200) {

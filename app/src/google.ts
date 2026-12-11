@@ -41,6 +41,13 @@ import {
 } from './explorateur';
 import { lireConfig } from './config';
 import { plageMock, ENFANTS_MOCK } from './mockData';
+import { genererViaProxyAi } from './services/aiProxyClient';
+import {
+  connecterFirebaseGoogle,
+  deconnecterFirebase,
+  firebaseEstConfigure,
+  obtenirJetonFirebaseId,
+} from './services/firebaseClient';
 
 /* ---------- Mode E2E MOCK (captures d'écran CI) ---------- */
 
@@ -74,9 +81,14 @@ function ecrireJeton(jeton: string | null): void {
   } catch { /* stockage indisponible : le repli mémoire ci-dessus porte la session */ }
 }
 
-/** Part au consentement Google via /api/login — la page NAVIGUE (pas de popup, plus de GIS). */
+/** Part au consentement Google via Firebase Auth SSO (ou relais /api/login si non configuré). */
 export async function seConnecter(): Promise<void> {
   if (MODE_MOCK) { ecrireJeton('jeton-mock-e2e'); return; } // jamais de redirection en CI
+  if (firebaseEstConfigure()) {
+    const res = await connecterFirebaseGoogle();
+    ecrireJeton(res.oauthAccessToken ?? res.idToken);
+    return;
+  }
   window.location.href = '/api/login';
   // La navigation emporte la page : cette promesse ne « résout » jamais côté appelant réel.
   return new Promise(() => {});
@@ -98,6 +110,14 @@ let rafraichissementEnCours: Promise<ResultatRafraichissement> | null = null;
 export async function tenterRestaurationSession(): Promise<boolean> {
   if (MODE_MOCK) return true; // aucun fetch en CI — l'app est déjà « connectée » (mock)
   if (lireJeton() !== null) return true; // jeton d'onglet encore là (F5 dans l'heure)
+  if (firebaseEstConfigure()) {
+    const idToken = await obtenirJetonFirebaseId();
+    if (idToken) {
+      ecrireJeton(idToken);
+      return true;
+    }
+    return false;
+  }
   const res = await rafraichirJetonDetail();
   return res.statut === 'ok';
 }
@@ -140,8 +160,12 @@ export function seDeconnecter(): void {
   generationSession += 1;
   rafraichissementEnCours = null;
   ecrireJeton(null); // le jeton n'est nulle part ailleurs (ni mémoire longue, ni localStorage)
-  // Détruit aussi le cookie HttpOnly côté serveur — sans quoi la session renaîtrait au reload.
-  if (!MODE_MOCK) void fetch('/api/logout', { method: 'POST' }).catch(() => {});
+  if (MODE_MOCK) return;
+  if (firebaseEstConfigure()) {
+    void deconnecterFirebase().catch(() => {});
+    return;
+  }
+  void fetch('/api/logout', { method: 'POST' }).catch(() => {});
 }
 
 // Rappel global « session expirée » : l'UI s'y abonne pour rebasculer sur l'écran de connexion.
@@ -1100,7 +1124,21 @@ export async function postWebApp<T extends { ok: boolean; erreur?: string }>(
   opts: OptionsWebApp,
 ): Promise<T> {
   const { webappUrl, webappSecret } = lireConfig();
-  if (!webappUrl || !webappSecret) throw new Error('Variables Vercel WEBAPP_URL / WEBAPP_SECRET manquantes (Settings → Environment Variables)');
+  if (!webappUrl || !webappSecret) {
+    const idToken = firebaseEstConfigure() ? await obtenirJetonFirebaseId() : null;
+    if (idToken) {
+      const rep = await fetch('/api/engine/action', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action, payload: corps }),
+      });
+      return (await rep.json()) as T;
+    }
+    throw new Error('Variables serveur DRIVEAI_WEBAPP_URL / DRIVEAI_WEBAPP_SECRET manquantes');
+  }
   const attendre = opts.attendre ?? ((ms: number) => new Promise<void>((r) => {
     setTimeout(r, ms + Math.floor(Math.random() * ms * 0.25)); // gigue : deux onglets ne repartent pas ensemble
   }));
@@ -1374,14 +1412,14 @@ function reponseCopiloteMock(question: string): ReponseCopiloteQuestion {
   };
 }
 
-/** Pose une question sur les métadonnées structurées (`copilote-question`), sans appel réseau en MODE_MOCK. */
+/** Pose une question sur les métadonnées structurées via Cloud Run `/api/ai/generate`, sans appel réseau en MODE_MOCK. */
 export async function poserQuestionCopilote(
   question: string,
   historique?: TourHistoriqueAssistant[],
 ): Promise<ReponseCopiloteQuestion> {
   return MODE_MOCK
     ? reponseCopiloteMock(question)
-    : postCopilote('copilote-question', { question, historique });
+    : genererViaProxyAi({ question, historique });
 }
 /** Crée, bascule auto ou supprime une règle en 1 phrase (`copilote-regle`), sans appel réseau en MODE_MOCK. */
 export async function gererRegleCopilote(opts: { mode: 'creer' | 'basculer-auto' | 'supprimer-auto'; regleId?: string; phrase?: string }): Promise<ReponseCopiloteRegle> {
