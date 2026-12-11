@@ -24,13 +24,14 @@ test('Mirror sync publishes snapshot & all 4 typed ecosystem-bus events while sk
         ],
         entites: [{ slug: 'employeur_exemple', nom: 'Employeur Exemple', domaine: '02 · Finances', statut: 'validee' }],
         liens: [{ id: 'lnk_1', sourceId: 'th_1', targetId: 'sig_paie', domaine: '02 · Finances', label: '2026-12-01_Paie.pdf' }],
-        actions: [{ id: 'act_1', actionType: 'drive-deplacer', targetId: '02 · Finances/Revenus', status: 'done' }],
+        actions: [{ id: 'act_1', actionType: 'drive-deplacer', targetId: '02 · Finances/Revenus (contact@bell.ca)', status: 'done' }],
         mailBrain: { triApprisCount: 7, confianceCount: 3, ficheCount: 0, fiches: [] },
         rapportsPaies: { employeurs: [{ employeur: 'Employeur Exemple', presentsCount: 11, manquantsCount: 1, manquants: ['2026-11'] }] },
     };
 
     const sanitized = sanitizeMirrorSnapshot(mirror, 'uid_marc');
     assert.equal(JSON.stringify(sanitized).includes('FORBIDDEN'), false);
+    assert.equal(JSON.stringify(sanitized).includes('contact@bell.ca'), false);
 
     const extracted = extractEcosystemSignalsAndEvents(sanitized);
     const types = extracted.events.map((e) => e.type);
@@ -56,11 +57,11 @@ test('Mirror sync publishes snapshot & all 4 typed ecosystem-bus events while sk
     assert.ok(await db.get('state/engine'));
     assert.ok(await db.get('mailBrain/state'));
     assert.ok(await db.get('rapports/paies'));
-    assert.equal((await db.list('signaux')).docs.length, 5);
-    assert.equal((await db.list('copilote')).docs.length, 2);
-    assert.equal((await db.list('entites')).docs.length, 1);
-    assert.equal((await db.list('liens')).docs.length, 1);
-    assert.equal((await db.list('actions')).docs.length, 1);
+    assert.equal((await db.list('signaux')).documents.length, 5);
+    assert.equal((await db.list('copilote')).documents.length, 2);
+    assert.equal((await db.list('entites')).documents.length, 1);
+    assert.equal((await db.list('liens')).documents.length, 1);
+    assert.equal((await db.list('actions')).documents.length, 1);
 
     const busSnap = await bus.get('snapshots/driveai');
     assert.equal(busSnap.data.fiscalSignals.length, 1);
@@ -118,6 +119,13 @@ test('Relais routes: /api/sante, /api/mirror/sync, /api/engine/action, and /api/
         body: JSON.stringify({ mirror: { stateEngine: { sante: ['OK'] } } }),
     }), commonOpts);
     assert.equal(okSync.status, 200);
+
+    const okWebappSecretSync = await traiter(new Request('https://drive-hub-qc.web.app/api/mirror/sync', {
+        method: 'POST',
+        headers: { 'x-driveai-sync-secret': 'webapp_secret_123', 'content-type': 'application/json' },
+        body: JSON.stringify({ mirror: { stateEngine: { sante: ['OK'] } } }),
+    }), { ...commonOpts, syncSecret: undefined });
+    assert.equal(okWebappSecretSync.status, 200);
 
     // 3. /api/engine/action blocks legacy question action and sanctuary mutations
     const legacyQuestionName = ['copilote', 'question'].join('-');

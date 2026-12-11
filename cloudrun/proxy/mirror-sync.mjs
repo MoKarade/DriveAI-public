@@ -5,6 +5,7 @@ import {
     assertNoSecretsOrPii,
     createEcosystemBridge,
     firestoreClient,
+    redactSecretsAndPii,
 } from './mcp-core/index.mjs';
 
 export const SANCTUARY_NAMES = Object.freeze([
@@ -57,6 +58,7 @@ export function safeDocSlug(raw, prefix = '') {
 }
 
 export function stripForbiddenRawKeys(value) {
+    if (typeof value === 'string') return redactSecretsAndPii(value);
     if (Array.isArray(value)) return value.map(stripForbiddenRawKeys);
     if (!value || typeof value !== 'object') return value;
     const out = {};
@@ -477,6 +479,21 @@ async function occPatch(client, docPath, payload) {
     throw err;
 }
 
+/** Bounded concurrent map helper (zero external dependency). */
+async function mapPool(items, concurrency, fn) {
+    if (!items.length) return [];
+    const results = new Array(items.length);
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (idx < items.length) {
+            const current = idx++;
+            results[current] = await fn(items[current], current);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
 /**
  * Syncs sanitized DriveAI snapshot to `databases/driveai` + publishes `ecosystem-bus` snapshot & events.
  */
@@ -494,25 +511,18 @@ export async function syncMirrorToFirestore({
     const bus = busFirestore ?? (db.sibling ? db.sibling(ECOSYSTEM_BUS_DB_ID) : firestoreClient(projectId, ECOSYSTEM_BUS_DB_ID, { fetchImpl, now }));
     const sanitized = sanitizeMirrorSnapshot(mirror, ownerUid, now());
 
-    await occPatch(db, 'state/engine', sanitized.stateEngine);
-    await occPatch(db, 'mailBrain/state', sanitized.mailBrain);
-    await occPatch(db, 'rapports/paies', sanitized.rapportsPaies);
+    await Promise.all([
+        occPatch(db, 'state/engine', sanitized.stateEngine),
+        occPatch(db, 'mailBrain/state', sanitized.mailBrain),
+        occPatch(db, 'rapports/paies', sanitized.rapportsPaies),
+    ]);
 
-    for (const sig of sanitized.signaux) {
-        await occPatch(db, `signaux/${sig.fileId}`, sig);
-    }
-    for (const card of sanitized.copilote) {
-        await occPatch(db, `copilote/${card.cardId}`, card);
-    }
-    for (const ent of sanitized.entites) {
-        await occPatch(db, `entites/${ent.slug}`, ent);
-    }
-    for (const lnk of sanitized.liens) {
-        await occPatch(db, `liens/${lnk.id}`, lnk);
-    }
-    for (const act of sanitized.actions) {
-        await occPatch(db, `actions/${act.id}`, act);
-    }
+    const SYNC_CONCURRENCY = 12;
+    await mapPool(sanitized.signaux, SYNC_CONCURRENCY, (sig) => occPatch(db, `signaux/${sig.fileId}`, sig));
+    await mapPool(sanitized.copilote, SYNC_CONCURRENCY, (card) => occPatch(db, `copilote/${card.cardId}`, card));
+    await mapPool(sanitized.entites, SYNC_CONCURRENCY, (ent) => occPatch(db, `entites/${ent.slug}`, ent));
+    await mapPool(sanitized.liens, SYNC_CONCURRENCY, (lnk) => occPatch(db, `liens/${lnk.id}`, lnk));
+    await mapPool(sanitized.actions, SYNC_CONCURRENCY, (act) => occPatch(db, `actions/${act.id}`, act));
 
     const bridge = createEcosystemBridge({
         projectId: projectId ?? db.projectId ?? bus.projectId,

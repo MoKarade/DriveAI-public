@@ -111,6 +111,17 @@ function verifierSecretSync_(e) {
   return !!(attendu && recu && recu === attendu);
 }
 
+/**
+ * Vrai pour les lectures miroir ADR-0007 (métadonnées uniquement, zéro texte brut, sanctuaires
+ * masqués) : accepte `DriveAI_SYNC_SECRET` ou à défaut `DriveAI_WEBAPP_SECRET`.
+ */
+function verifierSecretMiroir_(e) {
+  if (verifierSecretSync_(e)) return true;
+  var attenduApp = PropertiesService.getScriptProperties().getProperty('DriveAI_WEBAPP_SECRET');
+  var recu = e && e.parameter ? e.parameter.secret : '';
+  return !!(attenduApp && recu && recu === attenduApp);
+}
+
 function doPost(e) {
   var reponse = { ok: false };
   try {
@@ -143,7 +154,7 @@ function doPost(e) {
           : { ok: true, version: versionPilote_(), lance: false, message: 'audit déjà lancé il y a moins de 60 min' })
         : { ok: false, erreur: 'refusé' };
     } else if (action === 'mirror-snapshot') {
-      reponse = verifierSecretSync_(e)
+      reponse = verifierSecretMiroir_(e)
         ? { ok: true, mirror: construireSnapshotMiroir_() }
         : { ok: false, erreur: 'refusé' };
     } else {

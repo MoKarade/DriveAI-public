@@ -24,11 +24,11 @@ const PROXY_OPTS = {
     geminiApiKey: process.env.GEMINI_API_KEY,
     webappUrl: process.env.DRIVEAI_WEBAPP_URL,
     webappSecret: process.env.DRIVEAI_WEBAPP_SECRET,
-    syncSecret: process.env.DRIVEAI_SYNC_SECRET,
+    syncSecret: process.env.DRIVEAI_SYNC_SECRET ?? process.env.DRIVEAI_WEBAPP_SECRET,
     appId: 'driveai',
     appName: 'DriveAI',
     tokenPrefix: 'da',
-    defaultHost: process.env.DRIVEAI_DEFAULT_HOST ?? 'drive-hub.web.app',
+    defaultHost: process.env.DRIVEAI_DEFAULT_HOST ?? 'drive-hub-qc.web.app',
 };
 
 startMcpHttpServer(traiter, {

@@ -178,3 +178,33 @@ test('OAuth redirectUriAdmises allows Gemini & localhost, rejects claude.ai', ()
     assert.equal(redirectUriAdmises('http://127.0.0.1:8787/callback'), true);
     assert.equal(redirectUriAdmises('https://claude.ai/api/mcp/auth_callback'), false);
 });
+
+test('driveai_overview auto-pulls cold mirror via webappUrl + webappSecret', async () => {
+    resetMcpTestState();
+    const db = makeFakeFirestore('ecosystem-hubperso', 'driveai');
+    const bus = db.sibling('ecosystem-bus');
+    let pullUrl = '';
+    const fakeFetch = async (url) => {
+        pullUrl = String(url);
+        return new Response(JSON.stringify({
+            ok: true,
+            mirror: {
+                stateEngine: { versionMoteur: 'v-cold-pull', heartbeatMs: Date.now(), sante: ['OK'] },
+                signaux: [{ fileId: 'sig_1', categorie: 'facture', fournisseur: 'Bell', domaine: '02 · Finances' }],
+            },
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    const ov = await callMcp('tools/call', { name: 'driveai_overview', arguments: {} }, {
+        firestore: db,
+        busFirestore: bus,
+        webappUrl: 'https://script.google.com/macros/s/test/exec',
+        webappSecret: 'webapp_secret_pull',
+        fetchImpl: fakeFetch,
+    });
+    const ovJson = JSON.parse(ov.body.result.content[0].text);
+    assert.equal(ovJson.ok, true);
+    assert.equal(ovJson.overview.versionMoteur, 'v-cold-pull');
+    assert.equal(ovJson.overview.signauxCount, 1);
+    assert.ok(pullUrl.includes('action=mirror-snapshot'));
+});

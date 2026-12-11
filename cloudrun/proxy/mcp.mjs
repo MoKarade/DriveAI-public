@@ -153,13 +153,43 @@ function resolveClients(opts = {}) {
 async function handleOverview(args, opts) {
     const { projectId, firestore, busFirestore } = resolveClients(opts);
     const nowMs = (opts.now ?? Date.now)();
+    const pullSecret = opts.syncSecret || opts.webappSecret;
 
-    const [engineDoc, paiesDoc, copiloteDocs, signauxDocs] = await Promise.all([
+    let [engineDoc, paiesDoc, copiloteDocs, signauxDocs] = await Promise.all([
         firestore.get('state/engine'),
         firestore.get('rapports/paies'),
         firestore.list('copilote', { pageSize: 150 }),
         firestore.list('signaux', { pageSize: 200 }),
     ]);
+
+    let mirrorColdWarning = null;
+    if (!engineDoc?.data && opts.webappUrl && pullSecret) {
+        try {
+            const mirror = opts.mirrorOverride ?? await fetchMirrorFromWebApp({
+                webappUrl: opts.webappUrl,
+                syncSecret: pullSecret,
+                fetchImpl: opts.fetchImpl,
+            });
+            await syncMirrorToFirestore({
+                mirror,
+                driveaiFirestore: firestore,
+                busFirestore,
+                projectId,
+                firestoreDatabaseId: opts.firestoreDatabaseId ?? 'driveai',
+                ownerUid: opts.ownerUid ?? 'owner',
+                fetchImpl: opts.fetchImpl,
+                now: opts.now,
+            });
+            [engineDoc, paiesDoc, copiloteDocs, signauxDocs] = await Promise.all([
+                firestore.get('state/engine'),
+                firestore.get('rapports/paies'),
+                firestore.list('copilote', { pageSize: 150 }),
+                firestore.list('signaux', { pageSize: 200 }),
+            ]);
+        } catch (err) {
+            mirrorColdWarning = `Firestore mirror is empty and auto-pull failed: ${err?.message || 'error'}`;
+        }
+    }
 
     const engine = engineDoc?.data ?? {};
     const paies = paiesDoc?.data ?? {};
@@ -168,7 +198,7 @@ async function handleOverview(args, opts) {
     const tickMinutes = Number(tickLigne?.valeur) || 5;
     const freshness = fraicheurMoteur(sante, new Date(nowMs), tickMinutes);
 
-    const cards = (copiloteDocs?.docs ?? []).map((d) => d.data);
+    const cards = (copiloteDocs?.documents ?? copiloteDocs?.docs ?? []).map((d) => d.data);
     const pendingCards = cards.filter((c) => c.status === 'pending');
 
     let ecosystemAlerts = { count: 0, alerts: [] };
@@ -198,9 +228,10 @@ async function handleOverview(args, opts) {
             telemetrie: Array.isArray(engine.telemetrie) ? engine.telemetrie.slice(0, 20) : [],
             couts: Array.isArray(engine.couts) ? engine.couts.slice(0, 20) : [],
             copilotePendingCount: pendingCards.length,
-            signauxCount: (signauxDocs?.docs ?? []).length,
+            signauxCount: (signauxDocs?.documents ?? signauxDocs?.docs ?? []).length,
             paiesTotalManquants: Number(paies.totalManquants) || 0,
             ecosystemAlerts,
+            ...(mirrorColdWarning ? { mirrorColdWarning } : {}),
         },
     });
 }
@@ -218,7 +249,7 @@ async function handleCopilote(args, opts) {
         firestore.get('rapports/paies'),
     ]);
 
-    let cards = (copiloteDocs?.docs ?? []).map((d) => d.data).map((c) => {
+    let cards = (copiloteDocs?.documents ?? copiloteDocs?.docs ?? []).map((d) => d.data).map((c) => {
         const sanct = Boolean(c.metadata?.sanctuaire) || isSanctuaryProtected(c.metadata?.chemin, c.domain);
         if (!sanct) return c;
         return { ...c, title: '[Sanctuaire protégé]', metadata: { sanctuaire: true } };
@@ -226,7 +257,7 @@ async function handleCopilote(args, opts) {
     if (statusFilter !== 'all') cards = cards.filter((c) => c.status === statusFilter);
     if (domainFilter) cards = cards.filter((c) => normText(c.domain).includes(domainFilter));
 
-    let signaux = (signauxDocs?.docs ?? []).map((d) => d.data).map((s) => {
+    let signaux = (signauxDocs?.documents ?? signauxDocs?.docs ?? []).map((d) => d.data).map((s) => {
         const sanct = Boolean(s.sanctuaire) || isSanctuaryProtected(s.chemin, s.domaine);
         if (!sanct) return s;
         return { ...s, fournisseur: '[Sanctuaire protégé]', chemin: '[Sanctuaire protégé]', montant: null, sanctuaire: true };
@@ -271,10 +302,10 @@ async function handleTaxonomy(args, opts) {
 
     const [entDocs, lienDocs] = await Promise.all([
         firestore.list('entites', { pageSize: 250 }),
-        args?.includeLinks === false ? Promise.resolve({ docs: [] }) : firestore.list('liens', { pageSize: 150 }),
+        args?.includeLinks === false ? Promise.resolve({ documents: [] }) : firestore.list('liens', { pageSize: 150 }),
     ]);
 
-    let entites = (entDocs?.docs ?? []).map((d) => maskSanctuaryEntity(d.data));
+    let entites = (entDocs?.documents ?? entDocs?.docs ?? []).map((d) => maskSanctuaryEntity(d.data));
     if (domainFilter) entites = entites.filter((e) => normText(e.domaine).includes(domainFilter));
     if (statutFilter !== 'all') entites = entites.filter((e) => e.statut === statutFilter);
     if (search) {
@@ -287,7 +318,7 @@ async function handleTaxonomy(args, opts) {
         byDomain[key] = (byDomain[key] || 0) + 1;
     }
 
-    const liens = (lienDocs?.docs ?? []).slice(0, limit).map((d) => {
+    const liens = (lienDocs?.documents ?? lienDocs?.docs ?? []).slice(0, limit).map((d) => {
         const l = d.data;
         if (isSanctuaryProtected(l.label, l.domaine)) {
             return { ...l, label: '[Sanctuaire protégé]', sanctuaire: true };
@@ -489,7 +520,7 @@ async function handleManage(args, opts) {
     // action === 'sync_mirror'
     const mirror = opts.mirrorOverride ?? await fetchMirrorFromWebApp({
         webappUrl: opts.webappUrl,
-        syncSecret: opts.syncSecret,
+        syncSecret: opts.syncSecret ?? opts.webappSecret,
         fetchImpl: opts.fetchImpl,
     });
     const syncRes = await syncMirrorToFirestore({

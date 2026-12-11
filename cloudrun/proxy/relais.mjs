@@ -19,6 +19,8 @@ export const ALLOWED_ORIGINS = new Set([
     ...(process.env.DRIVEAI_ALLOWED_ORIGINS
         ? process.env.DRIVEAI_ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean)
         : []),
+    'https://drive-hub-qc.web.app',
+    'https://drive-hub-qc.firebaseapp.com',
     'https://drive-hub.web.app',
     'https://drive-hub.firebaseapp.com',
 ]);
@@ -68,7 +70,9 @@ function corsHeadersFor(request) {
 
 async function handleMirrorSync(request, opts) {
     const syncSecretHeader = request.headers.get('x-driveai-sync-secret') ?? '';
-    const hasValidSecret = Boolean(opts.syncSecret) && timingSafeMatches(syncSecretHeader, opts.syncSecret);
+    const hasValidSecret =
+        (Boolean(opts.syncSecret) && timingSafeMatches(syncSecretHeader, opts.syncSecret)) ||
+        (Boolean(opts.webappSecret) && timingSafeMatches(syncSecretHeader, opts.webappSecret));
 
     if (!hasValidSecret) {
         const auth = await verifyFirebaseOwnerJwt(request.headers.get('authorization'), {
@@ -96,14 +100,15 @@ async function handleMirrorSync(request, opts) {
 
     const { projectId, dbId, firestore, busFirestore } = resolveClients(opts);
     let mirror = body?.mirror ?? null;
+    const pullSecret = opts.syncSecret || opts.webappSecret;
     if (!mirror) {
-        if (!opts.webappUrl || !opts.syncSecret) {
+        if (!opts.webappUrl || !pullSecret) {
             return errorResponse(400, 'Mirror payload missing and WebApp pull credentials not configured.', 'mirror_unconfigured');
         }
         try {
             mirror = await fetchMirrorFromWebApp({
                 webappUrl: opts.webappUrl,
-                syncSecret: opts.syncSecret,
+                syncSecret: pullSecret,
                 fetchImpl: opts.fetchImpl,
                 signal: request.signal,
             });

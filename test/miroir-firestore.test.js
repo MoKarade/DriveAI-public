@@ -143,4 +143,29 @@ test('notifierMiroirCloudRun_ : no-op sans config, POST sécurisé sinon', () =>
   assert.equal(resAvec.envoye, true);
   assert.equal(appels[0].url, 'https://driveai-proxy.example.run.app/api/mirror/sync');
   assert.equal(appels[0].opts.headers['x-driveai-sync-secret'], 'sync_secret_test');
+
+  const appelsFallback = [];
+  const ctxFallback = load(['Config.gs', 'Journal.gs', 'MiroirFirestore.gs', 'WebApp.gs'], {
+    PropertiesService: propsStub({
+      DriveAI_WEBAPP_SECRET: 'webapp_secret_test',
+    }),
+    ContentService: {
+      MimeType: { JSON: 'application/json' },
+      createTextOutput: (txt) => ({ setMimeType: () => ({ getContent: () => txt }) }),
+    },
+    UrlFetchApp: {
+      fetch: (url, opts) => {
+        appelsFallback.push({ url, opts });
+        return { getResponseCode: () => 200, getContentText: () => '{"ok":true}' };
+      },
+    },
+  });
+  assert.equal(ctxFallback.verifierSecretMiroir_({ parameter: { secret: 'webapp_secret_test' } }), true);
+  assert.equal(ctxFallback.verifierSecretSync_({ parameter: { secret: 'webapp_secret_test' } }), false);
+  ctxFallback.construireSnapshotMiroir_ = () => ({ schemaVersion: 1, adr: 'ADR-0007', stateEngine: {} });
+  const resFallback = ctxFallback.notifierMiroirCloudRun_();
+  assert.equal(resFallback.ok, true);
+  assert.equal(resFallback.envoye, true);
+  assert.equal(appelsFallback[0].url, 'https://drive-hub-qc.web.app/api/mirror/sync');
+  assert.equal(appelsFallback[0].opts.headers['x-driveai-sync-secret'], 'webapp_secret_test');
 });

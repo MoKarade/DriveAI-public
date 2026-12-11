@@ -358,8 +358,11 @@ function construireSnapshotMiroir_() {
  */
 function notifierMiroirCloudRun_() {
   var props = PropertiesService.getScriptProperties();
-  var baseUrl = props ? String(props.getProperty('DriveAI_PROXY_URL') || '').trim().replace(/\/+$/, '') : '';
-  var secret = props ? String(props.getProperty('DriveAI_SYNC_SECRET') || '').trim() : '';
+  var rawUrl = props ? String(props.getProperty('DriveAI_PROXY_URL') || '').trim().replace(/\/+$/, '') : '';
+  var syncSecret = props ? String(props.getProperty('DriveAI_SYNC_SECRET') || '').trim() : '';
+  var webappSecret = props ? String(props.getProperty('DriveAI_WEBAPP_SECRET') || '').trim() : '';
+  var secret = syncSecret || webappSecret;
+  var baseUrl = rawUrl || (webappSecret ? 'https://drive-hub-qc.web.app' : '');
   if (!baseUrl || !secret) return { ok: false, envoye: false, raison: 'non configuré' };
   if (!/^https:\/\/[A-Za-z0-9.-]+/.test(baseUrl) && !/^http:\/\/localhost(?::\d+)?$/.test(baseUrl)) {
     return { ok: false, envoye: false, raison: 'url invalide' };

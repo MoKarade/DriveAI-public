@@ -25,7 +25,7 @@ export function makeFakeFirestore(projectId = 'ecosystem-hubperso', dbId = 'driv
                     docs.push({ id: rest, data: structuredClone(rec.data), updateTime: rec.updateTime });
                 }
                 const limit = Number(opts.pageSize) || docs.length;
-                return { docs: docs.slice(0, limit) };
+                return { documents: docs.slice(0, limit), nextPageToken: null };
             },
             async query(colPath, opts = {}) {
                 return this.list(colPath, opts);
