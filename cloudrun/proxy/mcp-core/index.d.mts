@@ -57,6 +57,7 @@ export function verifyMcpToken(
   opts?: { appId?: string; tokenPrefix?: string },
 ): Record<string, unknown> | null;
 export function mcpCorsHeaders(): Record<string, string>;
+export function withDefaultToolAnnotations<T extends Record<string, unknown>>(tool: T): T;
 export function handleMcpRequest(
   request: Request,
   opts?: Record<string, unknown>,
