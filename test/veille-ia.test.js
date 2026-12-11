@@ -265,3 +265,146 @@ test('ZÉRO DRIVE, ZÉRO FICHE, ZÉRO RÉSUMÉ et protection libellé Veille-IA'
   const val = c.validerPreuveRemplacement_('Veille-IA', 'Finance', { motif: 'consolidation test', filsObserves: 10 }, ['Veille-IA', 'Finance']);
   assert.strictEqual(val.ok, false);
 });
+
+test('Infolettres Google IA/Tech (@blog.google, @deepmind.com, @google.com) : positifs et ≥ 7 faux-positifs transactionnels/alertes (#113)', () => {
+  const c = load(['Config.gs', 'Prefiltre.gs', 'TriGmail.gs']);
+
+  // Positifs sur l'adresse principale sans +veilleia
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'The Keyword <keyword@blog.google>',
+    subject: 'Our latest AI updates',
+    listUnsubscribe: '<https://blog.google/unsub>',
+  }), true, 'The Keyword @blog.google');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Blog <updates@info.blog.google>',
+    subject: 'Weekly digest from Google Blog',
+  }), true, 'sous-domaine blog.google');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google DeepMind <newsletter@deepmind.com>',
+    subject: 'Google DeepMind Newsletter — Gemini advances',
+    listId: '<newsletter.deepmind.com>',
+  }), true, 'Google DeepMind newsletter');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google AI <google-ai@google.com>',
+    subject: 'Google AI Monthly Newsletter',
+    listUnsubscribe: '<https://ai.google/unsub>',
+  }), true, 'Google AI newsletter @google.com');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Cloud AI <cloud-ai-digest@google.com>',
+    subject: 'Google Cloud AI Digest — Edition 12',
+    listId: '<cloud-ai.google.com>',
+  }), true, 'Google Cloud AI digest @google.com');
+
+  // Non-régression : jamais d'archivage silencieux sur alertes/sécurité/factures/rapports demandés/1-à-1
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google <no-reply@accounts.google.com>',
+    subject: 'Alerte de sécurité critique',
+  }), false, 'accounts.google.com sécurité');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Firebase <firebase-noreply@google.com>',
+    subject: '[Firebase] Alerte projet',
+  }), false, 'Firebase');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Cloud Billing <CloudBilling-noreply@google.com>',
+    subject: '50% of budget reached',
+  }), false, 'Billing budget alert');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Play Console <noreply-play@google.com>',
+    subject: 'Votre identité a été validée',
+  }), false, 'Google Play Console');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Cloud <cloudplatform-noreply@google.com>',
+    subject: '[Product Update] Cloud Storage client library newsletter',
+  }), false, 'CloudPlatform noreply exclu');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Deep Research <workspace-deepresearch-noreply@google.com>',
+    subject: 'Deep Research report ready: Google DeepMind news',
+  }), false, 'Deep Research demandé');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Gemini <no-reply@gemini.google.com>',
+    subject: 'Your report: Actualités IA (newsletter summary)',
+  }), false, 'rapport Gemini demandé');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Chercheuse <chercheuse@deepmind.com>',
+    subject: 'Re: Invitation café semaine prochaine',
+  }), false, 'mail humain 1-à-1 @deepmind.com sans signal infolettre');
+  assert.strictEqual(c.estMessageVeilleIa_({
+    to: 'lecteur@exemple.test',
+    from: 'Google Workspace <calendar-notification@google.com>',
+    subject: 'Rappel événement AI',
+  }), false, 'notification Agenda Google');
+});
+
+test('Infolettre Google IA dans trierFil_ et traiterFil_ : Veille-IA, archivé, lu, zéro tâche et zéro Drive', () => {
+  const trace = [];
+  const filGoogle = filFacticeVeille(trace, {
+    id: 'FGOOGLE1',
+    from: 'The Keyword <thekeyword@blog.google>',
+    to: 'lecteur@exemple.test',
+    subject: 'This week on The Keyword: AI research',
+    pjs: ['keyword-brief.pdf'],
+    inInbox: true,
+    unread: true,
+    important: true,
+    starred: false,
+  });
+  const { c, ajouts, appelsLlm, parNom } = creerCtxVeille(trace, {});
+  const verdict = c.trierFil_(filGoogle, ['Finance', 'Veille-IA'], parNom, false, false);
+  assert.strictEqual(verdict, 'archive');
+  assert.strictEqual(appelsLlm.length, 0);
+  assert.deepStrictEqual(filGoogle.etat(), { inInbox: false, unread: false, important: false, starred: false, labels: ['Veille-IA'] });
+  assert.ok(!ajouts.some((a) => a.cle.startsWith('important|') || a.cle.startsWith('brouillon|')));
+
+  const nbPj = c.traiterFil_(filGoogle, () => false);
+  assert.strictEqual(nbPj, 0);
+  assert.strictEqual(trace.includes('traiterPjGmail'), false);
+});
+
+test('Sanctuaire Drive « Observatoire IA — Sources Notebook » : intouché par Maintenance, Reset et VeilleDrive (#113)', () => {
+  const c = load(['Config.gs', 'Maintenance.gs', 'Reset.gs', 'VeilleDrive.gs']);
+  assert.strictEqual(c.estDossierIntactDrive_('Observatoire IA — Sources Notebook'), true);
+  assert.strictEqual(c.estDossierIntactDrive_('observatoire ia - sources notebook'), true);
+  assert.strictEqual(c.estDossierIntactDrive_('02 · Finances'), false);
+
+  assert.strictEqual(c.estExcluDuReset_('Observatoire IA — Sources Notebook'), true);
+  assert.strictEqual(c.estDossierExcluRacineVeille_('Observatoire IA — Sources Notebook'), true);
+  assert.strictEqual(c.estSousZoneSystemeVeille_(['Mon Drive', 'Observatoire IA — Sources Notebook', 'Sous-dossier']), true);
+
+  // aParentProtege_ protège les fichiers placés directement ou en sous-dossier sous « Observatoire IA — Sources Notebook »
+  const dossierObs = {
+    getId: () => 'OBS_ID',
+    getName: () => 'Observatoire IA — Sources Notebook',
+    getParents: () => ({ hasNext: () => false }),
+  };
+  const sousDossierObs = {
+    getId: () => 'OBS_SUB',
+    getName: () => 'Notes Gemini',
+    getParents: () => {
+      let lu = false;
+      return { hasNext: () => !lu, next: () => { lu = true; return dossierObs; } };
+    },
+  };
+  const fichierObs = {
+    getId: () => 'F_OBS_1',
+    getName: () => 'Source brute.pdf',
+    getParents: () => {
+      let lu = false;
+      return { hasNext: () => !lu, next: () => { lu = true; return sousDossierObs; } };
+    },
+  };
+  assert.strictEqual(c.aParentProtege_(fichierObs, {}, true), true);
+  assert.strictEqual(c.cibleDossierRacineVeille_('Observatoire IA — Sources Notebook', []), null);
+});

@@ -16,6 +16,7 @@ function estDossierExcluRacineVeille_(nom, exclusSup) {
   if (!propre) return true;
   if (propre === 'marc' || propre === 'anna') return true;
   if (/^00\s*·/.test(propre) || /^0[1-9]\s*·/.test(propre)) return true;
+  if (estIntactVeille_(nom)) return true;
   var sup = exclusSup || [];
   for (var i = 0; i < sup.length; i++) {
     if (String(sup[i] || '').trim().toLowerCase() === propre) return true;
@@ -67,6 +68,21 @@ function normaliserZoneVeille_(v) {
   return t.replace(/[’ʼ´']/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+/** Vrai si `nom` correspond à un dossier sanctuarisé (`CONFIG.DOSSIERS_INTACTS_DRIVE`). PURE. */
+function estIntactVeille_(nom) {
+  if (typeof estDossierIntactDrive_ === 'function') return estDossierIntactDrive_(nom);
+  var norm = normaliserZoneVeille_(nom).replace(/[—–\-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!norm) return false;
+  var liste = (typeof CONFIG !== 'undefined' && Array.isArray(CONFIG.DOSSIERS_INTACTS_DRIVE))
+    ? CONFIG.DOSSIERS_INTACTS_DRIVE
+    : ['Observatoire IA — Sources Notebook'];
+  for (var i = 0; i < liste.length; i++) {
+    var cible = normaliserZoneVeille_(liste[i]).replace(/[—–\-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (cible && cible === norm) return true;
+  }
+  return false;
+}
+
 /** Vrai si un ancêtre appartient à un dossier système technique/tampon/sauvegarde PC exclu du suivi récursif. PURE. */
 function estSousZoneSystemeVeille_(nomsAncetres) {
   var zones = {
@@ -92,7 +108,7 @@ function estSousZoneSystemeVeille_(nomsAncetres) {
   var liste = nomsAncetres || [];
   for (var i = 0; i < liste.length; i++) {
     var k = normaliserZoneVeille_(liste[i]);
-    if (zones[k] || k.indexOf('00 · raccourcis') === 0) return true;
+    if (zones[k] || k.indexOf('00 · raccourcis') === 0 || estIntactVeille_(liste[i])) return true;
   }
   return false;
 }

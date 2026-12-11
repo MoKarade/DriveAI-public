@@ -579,6 +579,11 @@ function cheminImpotsReset_(seg) {
  */
 function estExcluDuReset_(nom) {
   var propre = String(nom == null ? '' : nom).trim();
+  if (typeof estDossierIntactDrive_ === 'function' && estDossierIntactDrive_(propre)) return true;
+  var norm = propre.toLowerCase();
+  if (norm.normalize) norm = norm.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  norm = norm.replace(/[—–\-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (norm === 'observatoire ia sources notebook') return true;
   return /^(DriveAI|Rapports agent|00 · Guide|00 · Raccourcis)/.test(propre) ||
     /^(restic-pc|univers)$/.test(propre) ||
     /^(\.git|node_modules|__pycache__|\.venv|venv|Takeout|Sauvegardes|Colab Notebooks|Google AI Studio|_Archive)$/.test(propre);
