@@ -37,6 +37,23 @@ const SAFE_ENGINE_ACTIONS = new Set([
     'copilote-checklist',
     'copilote-regle',
     'tick',
+    'drive-lister',
+    'drive-rechercher',
+    'drive-lire',
+    'drive-creer-dossier',
+    'drive-deplacer',
+    'reglage-tick',
+    'marquer-important-fait',
+]);
+
+const SANCTUARY_CHECKED_ACTIONS = new Set([
+    'annuler-action',
+    'copilote-executer',
+    'copilote-pack',
+    'copilote-checklist',
+    'copilote-regle',
+    'drive-creer-dossier',
+    'drive-deplacer',
 ]);
 
 export function isOriginAllowed(origin) {
@@ -158,9 +175,11 @@ async function handleEngineAction(request, opts) {
     }
 
     const payload = body?.payload && typeof body.payload === 'object' ? body.payload : {};
-    const targetCandidate = `${payload.domaine ?? ''} ${payload.chemin ?? ''} ${payload.targetPath ?? ''}`;
-    if (isSanctuaryProtected(targetCandidate, payload.domaine)) {
-        return errorResponse(403, 'Sanctuary folders (04 · Immigration, Observatoire IA, Anna) are strictly protected.', 'sanctuary_protected');
+    if (SANCTUARY_CHECKED_ACTIONS.has(action)) {
+        const targetCandidate = `${payload.domaine ?? ''} ${payload.chemin ?? ''} ${payload.targetPath ?? ''} ${payload.nomCible ?? ''} ${payload.nom ?? ''}`;
+        if (isSanctuaryProtected(targetCandidate, payload.domaine)) {
+            return errorResponse(403, 'Sanctuary folders (04 · Immigration, Observatoire IA, Anna) are strictly protected.', 'sanctuary_protected');
+        }
     }
 
     const webappUrl = String(opts.webappUrl ?? '').trim();

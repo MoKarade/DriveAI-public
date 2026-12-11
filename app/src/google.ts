@@ -467,6 +467,17 @@ export async function lireProgressionLive(): Promise<string[][]> {
 /** Écrit UNE cellule (ex. Statut d'une entité → « validée »). */
 export async function ecrireCellule(onglet: string, cellule: string, valeur: string): Promise<void> {
   if (!MODE_MOCK && estModeMiroirFirestore()) {
+    if (onglet === 'Réglages' && cellule === 'A2') return;
+    if (onglet === 'Réglages' && cellule === 'B2') {
+      const r = await postWebApp<{ ok: boolean; erreur?: string }>(
+        'reglage-tick',
+        { minutes: valeur },
+        { rejouable: true },
+      );
+      if (!r.ok) throw new Error(r.erreur || 'Réglage refusé');
+      viderCachePlages(onglet);
+      return;
+    }
     throw new Error('Écriture directe Sheets indisponible en mode miroir Firestore');
   }
   viderCachePlages(onglet); // l'onglet vient de changer — ses lecteurs doivent relire (les autres non)
@@ -504,6 +515,17 @@ export async function ecrireColonnePlage(
 /** Ajoute une ligne en fin d'onglet (ex. Corrections → few-shot du moteur). */
 export async function ajouterLigne(onglet: string, ligne: (string | number)[]): Promise<void> {
   if (!MODE_MOCK && estModeMiroirFirestore()) {
+    const cle = String(ligne[0] ?? '');
+    if (onglet === 'Index' && cle.startsWith('important|')) {
+      const r = await postWebApp<{ ok: boolean; erreur?: string }>(
+        'marquer-important-fait',
+        { cle, fichier: String(ligne[2] ?? '') },
+        { rejouable: true },
+      );
+      if (!r.ok) throw new Error(r.erreur || 'Action refusée');
+      viderCachePlages(onglet);
+      return;
+    }
     throw new Error('Écriture directe Sheets indisponible en mode miroir Firestore');
   }
   viderCachePlages(onglet);
@@ -534,6 +556,16 @@ export interface FichierDrive {
 }
 
 export async function lireFichier(fileId: string): Promise<FichierDrive> {
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    const r = await postWebApp<{ ok: boolean; erreur?: string; fichier?: FichierDrive }>(
+      'drive-lire',
+      { fileId },
+      { rejouable: true },
+    );
+    if (!r.ok || !r.fichier) throw new Error(r.erreur || 'Élément Drive introuvable');
+    if (r.fichier.mimeType === MIME_DOSSIER) memoriserDossierMeta(r.fichier);
+    return r.fichier;
+  }
   const f = await api<FichierDrive>(`${DRIVE}/${fileId}?fields=${encodeURIComponent('id,name,mimeType,parents,webViewLink,ownedByMe,capabilities(canTrash)')}`);
   if (f.mimeType === MIME_DOSSIER) memoriserDossierMeta(f);
   return f;
@@ -544,6 +576,11 @@ export async function lireFichier(fileId: string): Promise<FichierDrive> {
 let idRacineReel: string | null = null;
 async function resoudreRacine(): Promise<string> {
   if (idRacineReel) return idRacineReel;
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    const r = await lireFichier('root');
+    idRacineReel = r.id;
+    return r.id;
+  }
   const r = await api<{ id: string }>(`${DRIVE}/root?fields=id`);
   idRacineReel = r.id;
   return r.id;
@@ -571,8 +608,13 @@ async function ascendanceDossier(
   let complete = true;
   let parents: string[] = [];
   try {
-    const d = await api<{ parents?: string[] }>(`${DRIVE}/${id}?fields=parents`);
-    parents = d.parents ?? [];
+    if (!MODE_MOCK && estModeMiroirFirestore()) {
+      const d = await lireFichier(id);
+      parents = d.parents ?? [];
+    } else {
+      const d = await api<{ parents?: string[] }>(`${DRIVE}/${id}?fields=parents`);
+      parents = d.parents ?? [];
+    }
   } catch {
     complete = false; // branche illisible → le verdict refusera le détachement
   }
@@ -669,6 +711,23 @@ export async function listerEnfants(dossierId: string, pageToken?: string): Prom
   const cle = `${dossierId}|${pageToken ?? ''}`;
   const memo = cacheDossiers.get(cle);
   if (memo && Date.now() - memo.t < CACHE_MS) return memo.page;
+  if (estModeMiroirFirestore()) {
+    const r = await postWebApp<{ ok: boolean; erreur?: string; rootId?: string; elements?: ElementDrive[]; suivant?: string }>(
+      'drive-lister',
+      { dossierId, pageToken },
+      { rejouable: true },
+    );
+    if (!r.ok) throw new Error(r.erreur || 'Lecture Drive refusée');
+    if (r.rootId) idRacineReel = r.rootId;
+    const elements = r.elements ?? [];
+    const parentPourMemo = dossierId === 'root' ? (idRacineReel ?? 'root') : dossierId;
+    for (const el of elements) {
+      if (el.id && estDossier(el)) memoriserDossierMeta(el, parentPourMemo);
+    }
+    const page = { elements, suivant: r.suivant };
+    cacheDossiers.set(cle, { t: Date.now(), page });
+    return page;
+  }
   const params = new URLSearchParams({
     q: qEnfants(dossierId),
     orderBy: 'folder,name',
@@ -758,6 +817,20 @@ export async function rechercherDrive(
   const propre = texte.trim();
   if (!propre) return { elements: [], tronque: false };
   if (MODE_MOCK) return rechercherDansArbreMock(arbreMock(), propre, options);
+
+  if (estModeMiroirFirestore()) {
+    const r = await postWebApp<{ ok: boolean; erreur?: string; elements?: ElementDrive[]; tronque?: boolean }>(
+      'drive-rechercher',
+      { requete: propre, dossierId: options?.dossierId },
+      { rejouable: true },
+    );
+    if (!r.ok) throw new Error(r.erreur || 'Recherche Drive refusée');
+    const elements = r.elements ?? [];
+    for (const el of elements) {
+      if (el.id && estDossier(el)) memoriserDossierMeta(el);
+    }
+    return { elements: trierElements(elements), tronque: Boolean(r.tronque) };
+  }
 
   if (!options?.dossierId || options.dossierId === 'root') {
     const params = new URLSearchParams({
@@ -910,9 +983,9 @@ export async function resoudreCheminDossier(
 
     if (nom === undefined || parents === undefined) {
       try {
-        const reponse: { id: string; name?: string; mimeType?: string; parents?: string[] } = await api(
-          `${DRIVE}/${encodeURIComponent(courantId)}?fields=id,name,mimeType,parents`,
-        );
+        const reponse: { id: string; name?: string; mimeType?: string; parents?: string[] } = estModeMiroirFirestore()
+          ? await lireFichier(courantId)
+          : await api(`${DRIVE}/${encodeURIComponent(courantId)}?fields=id,name,mimeType,parents`);
         const nomApi = reponse.name && reponse.name.trim() !== '' ? reponse.name : undefined;
         const nomValide = nom ?? nomApi;
         nomResolu = nomValide ?? courantId;
@@ -976,6 +1049,16 @@ export async function creerDossier(nom: string, parentId: string): Promise<Eleme
     memoriserDossierMeta(cree, parentId);
     return cree;
   }
+  if (estModeMiroirFirestore()) {
+    const r = await postWebApp<{ ok: boolean; erreur?: string; dossier?: ElementDrive }>(
+      'drive-creer-dossier',
+      { nom: propre, parentId },
+      { rejouable: false },
+    );
+    if (!r.ok || !r.dossier) throw new Error(r.erreur || 'Création dossier refusée');
+    memoriserDossierMeta({ ...r.dossier, mimeType: r.dossier.mimeType ?? MIME_DOSSIER }, parentId);
+    return r.dossier;
+  }
   const cree = await api<ElementDrive>(`${DRIVE}?fields=${encodeURIComponent(CHAMPS_ELEMENT)}`, {
     method: 'POST',
     body: JSON.stringify({
@@ -1020,6 +1103,16 @@ export async function deplacerFichierManuel(args: {
   nomCible?: string;
   racinesProtegees?: string[];
 }): Promise<boolean> {
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    const r = await postWebApp<{ ok: boolean; erreur?: string; deplace?: boolean }>(
+      'drive-deplacer',
+      { fileId: args.fileId, nouveauParent: args.nouveauParent, nomCible: args.nomCible },
+      { rejouable: false },
+    );
+    if (!r.ok) throw new Error(r.erreur || 'Déplacement refusé');
+    if (r.deplace) viderCachesDrive();
+    return Boolean(r.deplace);
+  }
   const [f, gardes] = await Promise.all([lireFichier(args.fileId), chargerGardes()]);
   const racinesProtegees = args.racinesProtegees ?? gardes.racinesProtegees;
   if (f.mimeType === MIME_DOSSIER || racinesProtegees.includes(args.fileId)) {
@@ -1169,17 +1262,42 @@ export async function postWebApp<T extends { ok: boolean; erreur?: string }>(
 ): Promise<T> {
   const { webappUrl, webappSecret } = lireConfig();
   if (!webappUrl || !webappSecret) {
-    const idToken = firebaseEstConfigure() ? await obtenirJetonFirebaseId() : null;
+    let idToken = firebaseEstConfigure() ? await obtenirJetonFirebaseId() : null;
     if (idToken) {
-      const rep = await fetch('/api/engine/action', {
+      const envoyerRelais = (token: string) => fetch('/api/engine/action', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({ action, payload: corps }),
       });
-      return (await rep.json()) as T;
+      let rep = await envoyerRelais(idToken);
+      if (rep.status === 401) {
+        const frais = await obtenirJetonFirebaseId(true);
+        if (frais) {
+          idToken = frais;
+          rep = await envoyerRelais(idToken);
+        }
+      }
+      const json = (await rep.json().catch(() => null)) as
+        | T
+        | { ok?: boolean; error?: string; erreur?: string }
+        | null;
+      if (!rep.ok) {
+        return {
+          ok: false,
+          erreur: String(
+            (json as { erreur?: string; error?: string } | null)?.erreur ??
+              (json as { error?: string } | null)?.error ??
+              `Relais moteur HTTP ${rep.status}`,
+          ),
+        } as T;
+      }
+      if (!json || typeof json !== 'object') {
+        return { ok: false, erreur: 'Réponse moteur illisible' } as T;
+      }
+      return json as T;
     }
     throw new Error('Variables serveur DRIVEAI_WEBAPP_URL / DRIVEAI_WEBAPP_SECRET manquantes');
   }

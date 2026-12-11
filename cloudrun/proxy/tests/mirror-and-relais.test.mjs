@@ -143,6 +143,29 @@ test('Relais routes: /api/sante, /api/mirror/sync, /api/engine/action, and /api/
     }), commonOpts);
     assert.equal(blockedSanctuary.status, 403);
 
+    // 3b. /api/engine/action permet les actions Drive en lecture (même avec termes sanctuaires) mais bloque les mutations vers sanctuaire
+    const forwardedUrls = [];
+    const okDriveSearch = await traiter(new Request('https://drive-hub-qc.web.app/api/engine/action', {
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${jwt}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'drive-rechercher', payload: { requete: 'Observatoire IA', dossierId: 'root' } }),
+    }), {
+        ...commonOpts,
+        fetchImpl: async (u) => {
+            forwardedUrls.push(String(u));
+            return new Response(JSON.stringify({ ok: true, elements: [], tronque: false }), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+    });
+    assert.equal(okDriveSearch.status, 200);
+    assert.ok(forwardedUrls[0]?.includes('action=drive-rechercher'));
+
+    const blockedDriveMove = await traiter(new Request('https://drive-hub-qc.web.app/api/engine/action', {
+        method: 'POST',
+        headers: { 'authorization': `Bearer ${jwt}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'drive-deplacer', payload: { fileId: 'F1', nouveauParent: 'D_OBS', nomCible: 'Observatoire IA — Sources Notebook' } }),
+    }), commonOpts);
+    assert.equal(blockedDriveMove.status, 403);
+
     // 4. /api/ai/generate enforces spend guard via ecosystem-bus/governance/aiSpendGuard
     const fakeGeminiFetch = async () => new Response(JSON.stringify({
         candidates: [{ content: { parts: [{ text: 'Résumé DriveAI ok' }] } }],

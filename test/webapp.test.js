@@ -487,3 +487,182 @@ test('doPost action=copilote-question (#101) : relaie historique et retourne vis
   assert.strictEqual(rejeu.memo, true);
   assert.strictEqual(rejeu.visuel.type, 'graphique');
 });
+
+/* ---------- Pont Drive & Réglages SSO Firebase (#unification) ---------- */
+
+test('WebApp Drive + Réglages : drive-lister, drive-rechercher, drive-lire, drive-creer-dossier, drive-deplacer, reglage-tick et marquer-important-fait', () => {
+  const c = load(['Config.gs', 'Maintenance.gs', 'WebApp.gs']);
+  const cache = {};
+  const indexAjouts = [];
+  const actionsEnregistrees = [];
+  const journalInfos = [];
+  const dossiersCrees = [];
+  const deplacements = [];
+  let valeurTickEcrite = null;
+
+  c.CacheService = { getScriptCache: () => ({ get: (k) => cache[k] || null, put: (k, v) => { cache[k] = v; } }) };
+  c.PropertiesService = { getScriptProperties: () => ({ getProperty: (k) => (k === 'DriveAI_WEBAPP_SECRET' ? 'SECRET' : null), setProperty: () => {} }) };
+  c.ContentService = { createTextOutput: (t) => ({ setMimeType: () => t }), MimeType: { JSON: 'json' } };
+  c.LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
+  c.poserOperationCourante_ = () => {};
+  c.etatProfilPrive_ = () => ({ etat: 'ok' });
+  c.CONFIG.DOMAINES = { '04 · Immigration': 'DOM_IMM_04', '02 · Finances': 'DOM_FIN_02' };
+  c.CONFIG.DOMAINES_PROTEGES = ['04 · Immigration'];
+  c.CONFIG.DOSSIERS = { A_TRIER: 'DIR_A_TRIER_00' };
+  c.indexContient_ = (k) => k === 'drive|FILE_DEJA_INDEXE';
+  c.indexAjouter_ = (k, d) => indexAjouts.push({ cle: k, ...d });
+  c.journalInfo_ = (m, t) => journalInfos.push({ m, t });
+  c.enregistrerAction_ = (type, id, av, ap, det) => actionsEnregistrees.push({ type, id, av, ap, det });
+  c.feuille_ = () => ({
+    getRange: () => ({
+      setValues: (v) => { valeurTickEcrite = v; },
+    }),
+  });
+
+  const makeIter = (arr) => {
+    let i = 0;
+    return { hasNext: () => i < arr.length, next: () => arr[i++] };
+  };
+  const dirRoot = {
+    getId: () => 'DIR_ROOT_01',
+    getName: () => 'Mon Drive',
+    getUrl: () => 'https://drive.google.com/drive/folders/DIR_ROOT_01',
+    getParents: () => makeIter([]),
+    isTrashed: () => false,
+    getFolders: () => makeIter([dirFin, dirImm, dirObs]),
+    getFiles: () => makeIter([filePdf]),
+  };
+  const dirFin = {
+    getId: () => 'DOM_FIN_02',
+    getName: () => '02 · Finances',
+    getUrl: () => 'https://drive.google.com/drive/folders/DOM_FIN_02',
+    getParents: () => makeIter([dirRoot]),
+    isTrashed: () => false,
+    getFolders: () => makeIter([]),
+    getFiles: () => makeIter([]),
+    createFolder: (nom) => {
+      const nouveau = {
+        getId: () => 'DIR_NEW_99',
+        getName: () => nom,
+        getUrl: () => 'https://drive.google.com/drive/folders/DIR_NEW_99',
+        getParents: () => makeIter([dirFin]),
+      };
+      dossiersCrees.push({ parent: 'DOM_FIN_02', nom });
+      return nouveau;
+    },
+  };
+  const dirImm = {
+    getId: () => 'DOM_IMM_04',
+    getName: () => '04 · Immigration',
+    getParents: () => makeIter([dirRoot]),
+    isTrashed: () => false,
+    createFolder: () => { throw new Error('ne doit jamais être appelé'); },
+  };
+  const dirObs = {
+    getId: () => 'DIR_OBS_001',
+    getName: () => 'Observatoire IA — Sources Notebook',
+    getParents: () => makeIter([dirRoot]),
+    isTrashed: () => false,
+    createFolder: () => { throw new Error('ne doit jamais être appelé'); },
+  };
+  const dirATrier = {
+    getId: () => 'DIR_A_TRIER_00',
+    getName: () => '00 · À trier',
+    getParents: () => makeIter([dirRoot]),
+  };
+  const filePdf = {
+    getId: () => 'FILE_PDF_01',
+    getName: () => '2026-12-01_Facture_Exemple.pdf',
+    getMimeType: () => 'application/pdf',
+    getSize: () => 4096,
+    getLastUpdated: () => new Date('2026-12-01T10:00:00Z'),
+    getUrl: () => 'https://drive.google.com/file/d/FILE_PDF_01/view',
+    getParents: () => makeIter([dirATrier]),
+    isTrashed: () => false,
+    moveTo: (cible) => deplacements.push({ id: 'FILE_PDF_01', cible: cible.getId() }),
+  };
+  const fileImm = {
+    getId: () => 'FILE_IMM_01',
+    getName: () => 'Document_Imm.pdf',
+    getMimeType: () => 'application/pdf',
+    getParents: () => makeIter([dirImm]),
+    moveTo: () => { throw new Error('ne doit jamais être déplacé'); },
+  };
+  const fileDeja = {
+    getId: () => 'FILE_DEJA_INDEXE',
+    getName: () => 'Deja_Classe.pdf',
+    getMimeType: () => 'application/pdf',
+    getParents: () => makeIter([dirFin]),
+    moveTo: () => { throw new Error('redépôt interdit'); },
+  };
+
+  const dirs = { DIR_ROOT_01: dirRoot, DOM_FIN_02: dirFin, DOM_IMM_04: dirImm, DIR_OBS_001: dirObs, DIR_A_TRIER_00: dirATrier };
+  const files = { FILE_PDF_01: filePdf, FILE_IMM_01: fileImm, FILE_DEJA_INDEXE: fileDeja };
+  c.DriveApp = {
+    getRootFolder: () => dirRoot,
+    getFolderById: (id) => {
+      if (!dirs[id]) throw new Error('Dossier inconnu: ' + id);
+      return dirs[id];
+    },
+    getFileById: (id) => {
+      if (files[id]) return files[id];
+      if (dirs[id]) return { ...dirs[id], getMimeType: () => 'application/vnd.google-apps.folder' };
+      throw new Error('Fichier inconnu: ' + id);
+    },
+    searchFolders: () => makeIter([dirFin]),
+    searchFiles: () => makeIter([filePdf]),
+  };
+
+  const appeler = (action, body) => JSON.parse(c.doPost({
+    parameter: { action, secret: 'SECRET' },
+    postData: { contents: JSON.stringify(body) },
+  }));
+
+  // 1. drive-lister
+  const resList = appeler('drive-lister', { dossierId: 'root' });
+  assert.strictEqual(resList.ok, true);
+  assert.strictEqual(resList.rootId, 'DIR_ROOT_01');
+  assert.strictEqual(resList.elements.length, 4);
+  assert.strictEqual(resList.elements[0].mimeType, 'application/vnd.google-apps.folder');
+
+  // 2. drive-rechercher
+  const resSearch = appeler('drive-rechercher', { requete: 'Facture', dossierId: 'root' });
+  assert.strictEqual(resSearch.ok, true);
+  assert.strictEqual(resSearch.elements.length, 2);
+
+  // 3. drive-lire
+  const resLire = appeler('drive-lire', { fileId: 'FILE_PDF_01' });
+  assert.strictEqual(resLire.ok, true);
+  assert.strictEqual(resLire.fichier.name, '2026-12-01_Facture_Exemple.pdf');
+
+  // 4. drive-creer-dossier (sanctuaire bloqué, normal ok)
+  const resImm = appeler('drive-creer-dossier', { nom: 'Test', parentId: 'DOM_IMM_04' });
+  assert.strictEqual(resImm.ok, false);
+  const resObs = appeler('drive-creer-dossier', { nom: 'Test', parentId: 'DIR_OBS_001' });
+  assert.strictEqual(resObs.ok, false);
+  const resCreerOk = appeler('drive-creer-dossier', { nom: 'Hydro', parentId: 'DOM_FIN_02' });
+  assert.strictEqual(resCreerOk.ok, true);
+  assert.strictEqual(resCreerOk.dossier.id, 'DIR_NEW_99');
+  assert.deepStrictEqual(dossiersCrees, [{ parent: 'DOM_FIN_02', nom: 'Hydro' }]);
+
+  // 5. drive-deplacer (dossier refusé, sanctuaire refusé, redépôt refusé, fichier normal ok)
+  assert.strictEqual(appeler('drive-deplacer', { fileId: 'DOM_FIN_02', nouveauParent: 'DIR_ROOT_01' }).ok, false);
+  assert.strictEqual(appeler('drive-deplacer', { fileId: 'FILE_IMM_01', nouveauParent: 'DOM_FIN_02' }).ok, false);
+  assert.strictEqual(appeler('drive-deplacer', { fileId: 'FILE_PDF_01', nouveauParent: 'DIR_OBS_001' }).ok, false);
+  assert.strictEqual(appeler('drive-deplacer', { fileId: 'FILE_DEJA_INDEXE', nouveauParent: 'DIR_A_TRIER_00', nomCible: '00 · À trier' }).ok, false);
+  const resDepOk = appeler('drive-deplacer', { fileId: 'FILE_PDF_01', nouveauParent: 'DOM_FIN_02', nomCible: '02 · Finances' });
+  assert.strictEqual(resDepOk.ok, true);
+  assert.strictEqual(resDepOk.deplace, true);
+  assert.deepStrictEqual(deplacements, [{ id: 'FILE_PDF_01', cible: 'DOM_FIN_02' }]);
+  assert.strictEqual(actionsEnregistrees[0].type, 'drive-deplacer');
+
+  // 6. reglage-tick
+  assert.strictEqual(appeler('reglage-tick', { minutes: '99' }).ok, false);
+  assert.strictEqual(appeler('reglage-tick', { minutes: '15' }).ok, true);
+  assert.deepStrictEqual(plat(valeurTickEcrite), [['TICK_MINUTES', '15']]);
+
+  // 7. marquer-important-fait
+  assert.strictEqual(appeler('marquer-important-fait', { cle: 'autre|123', fichier: 'x' }).ok, false);
+  assert.strictEqual(appeler('marquer-important-fait', { cle: 'important|msg1', fichier: 'Avis impôt' }).ok, true);
+  assert.ok(indexAjouts.some((a) => a.cle === 'important|msg1' && a.statut === 'important-fait'));
+});

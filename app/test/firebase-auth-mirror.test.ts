@@ -450,4 +450,121 @@ describe('Firebase SSO persistant, scopes minimaux et miroir Firestore', () => {
       expect(container.querySelector('.accueil')).not.toBeNull();
     });
   });
+
+  it('google.ts en mode firestore: route Drive (lister, rechercher, lire, ariane, créer, déplacer) et Réglages/Important via /api/engine/action sans appel direct Google API', async () => {
+    vi.stubEnv('VITE_FIREBASE_API_KEY', 'cle-fictive-test');
+    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'projet-test');
+    vi.stubEnv('VITE_FIREBASE_APP_ID', '1:000:web:abc');
+    vi.stubEnv('VITE_OWNER_UID', 'uid_proprio_test');
+
+    const getIdTokenMock = vi.fn(async (force?: boolean) => (force ? 'jwt-rafraichi' : 'jwt-initial'));
+    mocks.getAuth.mockReturnValue({
+      currentUser: {
+        uid: 'uid_proprio_test',
+        emailVerified: true,
+        getIdToken: getIdTokenMock,
+      },
+    });
+
+    const appelsRelais: Array<{ action: string; payload: Record<string, unknown>; auth: string }> = [];
+    let premierLister = true;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/config') {
+        return creerReponseJson({ ok: true, firestoreDatabaseId: 'driveai', bridgeConfigured: true });
+      }
+      if (url === '/api/engine/action') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { action: string; payload: Record<string, unknown> };
+        const headers = (init?.headers ?? {}) as Record<string, string>;
+        appelsRelais.push({ action: body.action, payload: body.payload, auth: headers.Authorization ?? '' });
+
+        // Vérifie aussi le retry automatique sur 401 avec force-refresh Firebase ID Token
+        if (body.action === 'drive-lister' && premierLister) {
+          premierLister = false;
+          return creerReponseJson({ ok: false, error: 'Unauthorized' }, 401);
+        }
+        if (body.action === 'drive-lister') {
+          return creerReponseJson({
+            ok: true,
+            rootId: 'ROOT_REEL_01',
+            elements: [
+              { id: 'DIR_FIN_01', name: '02 · Finances', mimeType: 'application/vnd.google-apps.folder', parents: ['ROOT_REEL_01'] },
+            ],
+          });
+        }
+        if (body.action === 'drive-rechercher') {
+          return creerReponseJson({
+            ok: true,
+            elements: [{ id: 'F_01', name: '2026-12_Facture.pdf', mimeType: 'application/pdf', parents: ['DIR_FIN_01'] }],
+            tronque: false,
+          });
+        }
+        if (body.action === 'drive-lire') {
+          if (body.payload.fileId === 'DIR_SOUS_01') {
+            return creerReponseJson({
+              ok: true,
+              fichier: { id: 'DIR_SOUS_01', name: 'Hydro', mimeType: 'application/vnd.google-apps.folder', parents: ['DIR_FIN_01'] },
+            });
+          }
+          return creerReponseJson({
+            ok: true,
+            fichier: { id: 'DIR_FIN_01', name: '02 · Finances', mimeType: 'application/vnd.google-apps.folder', parents: ['ROOT_REEL_01'] },
+          });
+        }
+        if (body.action === 'drive-creer-dossier') {
+          return creerReponseJson({
+            ok: true,
+            dossier: { id: 'DIR_CREE_01', name: String(body.payload.nom), mimeType: 'application/vnd.google-apps.folder', parents: [String(body.payload.parentId)] },
+          });
+        }
+        if (body.action === 'drive-deplacer') {
+          return creerReponseJson({ ok: true, deplace: true });
+        }
+        if (body.action === 'reglage-tick') {
+          return creerReponseJson({ ok: true, minutes: String(body.payload.minutes) });
+        }
+        if (body.action === 'marquer-important-fait') {
+          return creerReponseJson({ ok: true });
+        }
+      }
+      throw new Error(`Appel direct interdit en mode SSO Firebase : ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { chargerConfigServeur } = await import('../src/config');
+    expect(await chargerConfigServeur()).toBe(true);
+
+    const google = await import('../src/google');
+    const page = await google.listerEnfants('root');
+    expect(page.elements[0].name).toBe('02 · Finances');
+    expect(getIdTokenMock).toHaveBeenCalledWith(true);
+
+    const rech = await google.rechercherDrive('Facture');
+    expect(rech.elements).toHaveLength(1);
+
+    const ariane = await google.resoudreCheminDossier('DIR_SOUS_01');
+    expect(ariane.etapes.map((e) => e.nom)).toEqual(['Mon Drive', '02 · Finances', 'Hydro']);
+
+    const cree = await google.creerDossier('Archives 2026', 'DIR_FIN_01');
+    expect(cree.id).toBe('DIR_CREE_01');
+
+    const dep = await google.deplacerFichierManuel({ fileId: 'F_01', nouveauParent: 'DIR_CREE_01', nomCible: 'Archives 2026' });
+    expect(dep).toBe(true);
+
+    await google.ecrireCellule('Réglages', 'A2', 'TICK_MINUTES');
+    await google.ecrireCellule('Réglages', 'B2', '10');
+    await google.ajouterLigne('Index', ['important|m_01', '2026-12-11 16:00', 'Avis impôt', '', '', 'important-fait', '', '']);
+
+    // Aucun appel vers googleapis.com/drive ou sheets.googleapis.com
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('googleapis.com'))).toBe(false);
+    expect(appelsRelais.map((a) => a.action)).toEqual([
+      'drive-lister',
+      'drive-lister',
+      'drive-rechercher',
+      'drive-lire',
+      'drive-creer-dossier',
+      'drive-deplacer',
+      'reglage-tick',
+      'marquer-important-fait',
+    ]);
+  });
 });

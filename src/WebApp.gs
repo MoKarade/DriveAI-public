@@ -194,6 +194,20 @@ function doPost(e) {
           reponse = actionCopiloteQuestion_(e);
         } else if (action === 'copilote-regle') {
           reponse = actionCopiloteRegle_(e);
+        } else if (action === 'drive-lister') {
+          reponse = actionDriveLister_(e);
+        } else if (action === 'drive-rechercher') {
+          reponse = actionDriveRechercher_(e);
+        } else if (action === 'drive-lire') {
+          reponse = actionDriveLire_(e);
+        } else if (action === 'drive-creer-dossier') {
+          reponse = actionDriveCreerDossier_(e);
+        } else if (action === 'drive-deplacer') {
+          reponse = actionDriveDeplacer_(e);
+        } else if (action === 'reglage-tick') {
+          reponse = actionReglageTick_(e);
+        } else if (action === 'marquer-important-fait') {
+          reponse = actionMarquerImportantFait_(e);
         } else {
           reponse = actionTickPonctuel_();
         }
@@ -533,4 +547,350 @@ function lireQueueOngletBornee_(nom, maxLignes) {
 function validerThreadId_(brut) {
   var t = String(brut || '').trim();
   return /^[a-zA-Z0-9]{8,32}$/.test(t) ? t : '';
+}
+
+/* ---------- Pont Drive & Réglages pour le mode SSO Firebase (`#unification`) ---------- */
+
+/** Valide un identifiant Drive reçu via HTTP (`'root'` ou ID alphanumérique). PURE. */
+function validerDriveIdWebApp_(brut) {
+  var s = String(brut || '').trim();
+  if (s === 'root') return 'root';
+  return /^[A-Za-z0-9_-]{8,128}$/.test(s) ? s : '';
+}
+
+/** Échappe une chaîne utilisateur destinée à une requête Drive (`title contains` / `fullText contains`). PURE. */
+function echapperRequeteDriveWebApp_(brut) {
+  return String(brut || '').trim().slice(0, 160).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+/** Formate un élément Drive en métadonnées seules (ADR-0007 : zéro contenu brut). */
+function formaterElementDriveWebApp_(item, estDossier, parentIdOpt) {
+  var parents = [];
+  if (parentIdOpt) {
+    parents = [parentIdOpt];
+  } else if (typeof item.getParents === 'function') {
+    try {
+      var itP = item.getParents();
+      while (itP && itP.hasNext()) parents.push(itP.next().getId());
+    } catch (eP) { }
+  }
+  var mod;
+  if (typeof item.getLastUpdated === 'function') {
+    try {
+      var d = item.getLastUpdated();
+      if (d && typeof d.toISOString === 'function') mod = d.toISOString();
+    } catch (eD) { }
+  }
+  var out = {
+    id: item.getId(),
+    name: item.getName(),
+    mimeType: estDossier
+      ? 'application/vnd.google-apps.folder'
+      : (typeof item.getMimeType === 'function' ? item.getMimeType() : ''),
+    parents: parents,
+    webViewLink: typeof item.getUrl === 'function' ? item.getUrl() : undefined
+  };
+  if (mod) out.modifiedTime = mod;
+  if (!estDossier && typeof item.getSize === 'function') {
+    try { out.size = String(item.getSize()); } catch (eS) { }
+  }
+  return out;
+}
+
+function trierElementsDriveWebApp_(a, b) {
+  var aDir = a.mimeType === 'application/vnd.google-apps.folder';
+  var bDir = b.mimeType === 'application/vnd.google-apps.folder';
+  if (aDir !== bDir) return aDir ? -1 : 1;
+  return String(a.name || '').localeCompare(String(b.name || ''));
+}
+
+function estSanctuaireWebApp_(item, proteges, strict) {
+  if (!item) return !!strict;
+  var id = typeof item.getId === 'function' ? item.getId() : '';
+  if (id && proteges && proteges[id]) return true;
+  if (typeof item.getName === 'function' && typeof estDossierIntactDrive_ === 'function' && estDossierIntactDrive_(item.getName())) {
+    return true;
+  }
+  if (typeof chaineMonteVersProtege_ === 'function' && chaineMonteVersProtege_(item, proteges || {}, 0, strict)) {
+    return true;
+  }
+  if (typeof aParentProtege_ === 'function' && aParentProtege_(item, proteges || {}, strict)) {
+    return true;
+  }
+  return false;
+}
+
+/** Liste paginée des enfants directs d'un dossier Drive (`action=drive-lister`). */
+function actionDriveLister_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var dossierId = validerDriveIdWebApp_(corps && corps.dossierId ? corps.dossierId : 'root');
+  if (!dossierId) return { ok: false, erreur: 'dossierId invalide' };
+  var offset = Math.max(0, Math.floor(Number(corps && corps.pageToken) || 0));
+
+  var racine = DriveApp.getRootFolder();
+  var rootId = racine.getId();
+  var dossier = dossierId === 'root' ? racine : DriveApp.getFolderById(dossierId);
+  var parentIdEffectif = dossier.getId();
+
+  var tous = [];
+  var maxCollecte = 1000;
+  var itDir = dossier.getFolders();
+  while (itDir && itDir.hasNext() && tous.length < maxCollecte) {
+    var d = itDir.next();
+    if (typeof d.isTrashed === 'function' && d.isTrashed()) continue;
+    tous.push(formaterElementDriveWebApp_(d, true, parentIdEffectif));
+  }
+  var itFich = dossier.getFiles();
+  while (itFich && itFich.hasNext() && tous.length < maxCollecte) {
+    var f = itFich.next();
+    if (typeof f.isTrashed === 'function' && f.isTrashed()) continue;
+    tous.push(formaterElementDriveWebApp_(f, false, parentIdEffectif));
+  }
+  tous.sort(trierElementsDriveWebApp_);
+  var taillePage = 100;
+  var page = tous.slice(offset, offset + taillePage);
+  var suivant = offset + taillePage < tous.length ? String(offset + taillePage) : undefined;
+  return { ok: true, rootId: rootId, elements: page, suivant: suivant };
+}
+
+/** Recherche Drive par nom ou contenu, globale ou scopée (`action=drive-rechercher`). */
+function actionDriveRechercher_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var propre = String((corps && corps.requete) || '').trim();
+  if (!propre) return { ok: true, elements: [], tronque: false };
+
+  var dossierId = corps && corps.dossierId ? validerDriveIdWebApp_(corps.dossierId) : '';
+  if (corps && corps.dossierId && !dossierId) return { ok: false, erreur: 'dossierId invalide' };
+
+  var ech = echapperRequeteDriveWebApp_(propre);
+  var clauseTexte = "(title contains '" + ech + "' or fullText contains '" + ech + "')";
+  var lotsParents = [null];
+  var tronque = false;
+
+  if (dossierId && dossierId !== 'root') {
+    var idsSous = [dossierId];
+    var vusDir = {};
+    vusDir[dossierId] = true;
+    var front = [dossierId];
+    var maxDossiers = 40;
+    while (front.length > 0 && idsSous.length < maxDossiers) {
+      var curId = front.shift();
+      try {
+        var itS = DriveApp.getFolderById(curId).getFolders();
+        while (itS && itS.hasNext() && idsSous.length < maxDossiers) {
+          var sub = itS.next();
+          if (typeof sub.isTrashed === 'function' && sub.isTrashed()) continue;
+          var sid = sub.getId();
+          if (!vusDir[sid]) {
+            vusDir[sid] = true;
+            idsSous.push(sid);
+            front.push(sid);
+          }
+        }
+      } catch (eDir) { break; }
+    }
+    if (idsSous.length >= maxDossiers) tronque = true;
+    lotsParents = [];
+    for (var k = 0; k < idsSous.length; k += 10) {
+      lotsParents.push(idsSous.slice(k, k + 10));
+    }
+  }
+
+  var maxResultats = 50;
+  var parId = {};
+  var elements = [];
+  for (var li = 0; li < lotsParents.length && !tronque; li++) {
+    var lot = lotsParents[li];
+    var q = clauseTexte;
+    if (lot) {
+      var condParents = lot.map(function (pid) {
+        return "'" + echapperRequeteDriveWebApp_(pid) + "' in parents";
+      }).join(' or ');
+      q = clauseTexte + ' and (' + condParents + ')';
+    }
+    try {
+      var itF = DriveApp.searchFolders(q);
+      while (itF && itF.hasNext()) {
+        var d = itF.next();
+        if (typeof d.isTrashed === 'function' && d.isTrashed()) continue;
+        var did = d.getId();
+        if (!parId[did]) {
+          if (elements.length >= maxResultats) { tronque = true; break; }
+          parId[did] = true;
+          elements.push(formaterElementDriveWebApp_(d, true));
+        }
+      }
+    } catch (eSf) { }
+    if (tronque) break;
+    try {
+      var itDoc = DriveApp.searchFiles(q);
+      while (itDoc && itDoc.hasNext()) {
+        var f = itDoc.next();
+        if (typeof f.isTrashed === 'function' && f.isTrashed()) continue;
+        var fid = f.getId();
+        if (!parId[fid]) {
+          if (elements.length >= maxResultats) { tronque = true; break; }
+          parId[fid] = true;
+          elements.push(formaterElementDriveWebApp_(f, false));
+        }
+      }
+    } catch (eSd) { }
+  }
+  elements.sort(trierElementsDriveWebApp_);
+  return { ok: true, elements: elements, tronque: tronque };
+}
+
+/** Lit les métadonnées d'un fichier ou dossier Drive (`action=drive-lire`). */
+function actionDriveLire_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var id = validerDriveIdWebApp_(corps && corps.fileId);
+  if (!id) return { ok: false, erreur: 'fileId invalide' };
+
+  if (id === 'root') {
+    return { ok: true, fichier: formaterElementDriveWebApp_(DriveApp.getRootFolder(), true) };
+  }
+  try {
+    var f = DriveApp.getFileById(id);
+    var estDir = typeof f.getMimeType === 'function' && f.getMimeType() === 'application/vnd.google-apps.folder';
+    return { ok: true, fichier: formaterElementDriveWebApp_(f, estDir) };
+  } catch (eF) {
+    try {
+      var d = DriveApp.getFolderById(id);
+      return { ok: true, fichier: formaterElementDriveWebApp_(d, true) };
+    } catch (eD) {
+      return { ok: false, erreur: 'Élément Drive introuvable' };
+    }
+  }
+}
+
+/** Crée un dossier dans un parent non sanctuarisé (`action=drive-creer-dossier`). */
+function actionDriveCreerDossier_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var nom = String((corps && corps.nom) || '').trim();
+  var parentId = validerDriveIdWebApp_(corps && corps.parentId ? corps.parentId : 'root');
+  if (!nom || nom.length > 120 || !parentId) return { ok: false, erreur: 'paramètres dossier invalides' };
+
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(5000)) return { ok: false, erreur: 'moteur occupé — réessayer dans une minute' };
+  try {
+    var parent = parentId === 'root' ? DriveApp.getRootFolder() : DriveApp.getFolderById(parentId);
+    var proteges = typeof ensembleDomainesProteges_ === 'function' ? ensembleDomainesProteges_() : {};
+    if (estSanctuaireWebApp_(parent, proteges, true)) {
+      return { ok: false, erreur: 'Création refusée dans une zone protégée' };
+    }
+    var cree = parent.createFolder(nom);
+    return { ok: true, dossier: formaterElementDriveWebApp_(cree, true, parent.getId()) };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Déplacement manuel réversible d'un fichier hors sanctuaires (`action=drive-deplacer`). */
+function actionDriveDeplacer_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var fileId = validerDriveIdWebApp_(corps && corps.fileId);
+  var nouveauParent = validerDriveIdWebApp_(corps && corps.nouveauParent);
+  var nomCible = String((corps && corps.nomCible) || '').trim();
+  if (!fileId || fileId === 'root' || !nouveauParent) {
+    return { ok: false, erreur: 'paramètres déplacement invalides' };
+  }
+
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(5000)) return { ok: false, erreur: 'moteur occupé — réessayer dans une minute' };
+  try {
+    var f = DriveApp.getFileById(fileId);
+    if (typeof f.getMimeType === 'function' && f.getMimeType() === 'application/vnd.google-apps.folder') {
+      return { ok: false, erreur: 'Déplacement refusé : seuls les fichiers se déplacent ici' };
+    }
+    var proteges = typeof ensembleDomainesProteges_ === 'function' ? ensembleDomainesProteges_() : {};
+    if (estSanctuaireWebApp_(f, proteges, true)) {
+      return { ok: false, erreur: 'Déplacement refusé : zone protégée (garde-fou §1)' };
+    }
+    var cible = nouveauParent === 'root' ? DriveApp.getRootFolder() : DriveApp.getFolderById(nouveauParent);
+    if (estSanctuaireWebApp_(cible, proteges, true)) {
+      return { ok: false, erreur: 'Déplacement refusé vers une zone protégée' };
+    }
+    var dejaIndexe = typeof indexContient_ === 'function' ? indexContient_('drive|' + fileId) : false;
+    var nomCibleMin = nomCible.toLowerCase();
+    var cibleATrier = (CONFIG && CONFIG.DOSSIERS && CONFIG.DOSSIERS.A_TRIER && cible.getId() === CONFIG.DOSSIERS.A_TRIER) ||
+      /à\s*trier|a\s*trier/.test(nomCibleMin);
+    if (cibleATrier && dejaIndexe) {
+      return { ok: false, erreur: 'Déjà traité par DriveAI — déplace-le directement vers son dossier cible.' };
+    }
+
+    var parentsAvant = [];
+    if (typeof f.getParents === 'function') {
+      var itP = f.getParents();
+      while (itP && itP.hasNext()) parentsAvant.push(itP.next().getId());
+    }
+    var cibleId = cible.getId();
+    if (parentsAvant.length === 1 && parentsAvant[0] === cibleId) {
+      return { ok: true, deplace: false };
+    }
+
+    f.moveTo(cible);
+    var nomFichier = typeof f.getName === 'function' ? f.getName() : fileId;
+    if (!cibleATrier && !dejaIndexe && typeof indexAjouter_ === 'function') {
+      indexAjouter_('drive|' + fileId, { statut: 'manuel', nom: nomFichier, fileId: fileId });
+    }
+    if (typeof journalInfo_ === 'function') {
+      journalInfo_('App', 'Déplacement manuel : « ' + nomFichier + ' » (' + fileId + ')');
+    }
+    if (typeof enregistrerAction_ === 'function') {
+      enregistrerAction_(
+        'drive-deplacer',
+        fileId,
+        { parentId: parentsAvant[0] || '', nom: nomFichier },
+        { parentId: cibleId, nom: nomFichier },
+        'Déplacement manuel depuis l’app web'
+      );
+    }
+    return { ok: true, deplace: true };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Met à jour la fréquence `TICK_MINUTES` dans l'onglet `Réglages` (`action=reglage-tick`). */
+function actionReglageTick_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var minutes = String((corps && corps.minutes) || '').trim();
+  if (['5', '10', '15', '30'].indexOf(minutes) === -1) {
+    return { ok: false, erreur: 'fréquence invalide (5, 10, 15 ou 30 min)' };
+  }
+  var verrou = LockService.getScriptLock();
+  if (!verrou.tryLock(5000)) return { ok: false, erreur: 'moteur occupé — réessayer dans une minute' };
+  try {
+    var f = feuille_('Réglages');
+    f.getRange(2, 1, 1, 2).setValues([['TICK_MINUTES', minutes]]);
+    return { ok: true, minutes: minutes };
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** Marque un mail important comme fait dans l'Index (`action=marquer-important-fait`). */
+function actionMarquerImportantFait_(e) {
+  var corps;
+  try { corps = e && e.postData && e.postData.contents ? JSON.parse(e.postData.contents) : {}; }
+  catch (err) { return { ok: false, erreur: 'corps JSON invalide' }; }
+  var cle = String((corps && corps.cle) || '').trim();
+  var fichier = String((corps && corps.fichier) || '').slice(0, 200);
+  if (!/^important\|[^\r\n]{1,120}$/.test(cle)) {
+    return { ok: false, erreur: 'clé important invalide' };
+  }
+  indexAjouter_(cle, { statut: 'important-fait', nom: fichier });
+  return { ok: true };
 }
