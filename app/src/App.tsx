@@ -71,10 +71,13 @@ function configDejaHydratee(): boolean {
 }
 
 export function App() {
+  const modeMock = import.meta.env.VITE_E2E_MOCK === 'true';
+  const firebaseActif = firebaseEstConfigure() && !modeMock;
   const [langue, setLangue] = useState<Langue>(langueCourante());
   const [theme, setTheme] = useState<ThemeApp>(() => initialiserTheme());
-  const [connecte, setConnecte] = useState(estConnecte());
-  const [pret, setPret] = useState(configDejaHydratee);
+  const [authVerifiee, setAuthVerifiee] = useState(() => !firebaseActif);
+  const [connecte, setConnecte] = useState(() => (firebaseActif ? false : estConnecte()));
+  const [pret, setPret] = useState(() => (firebaseActif ? false : configDejaHydratee()));
   const [accesRefuse] = useState(accesRefuseDepuisUrl);
   const [echecConnexion] = useState(() => motifEchecDepuisUrl(window.location.search));
   const [erreur, setErreur] = useState('');
@@ -105,23 +108,45 @@ export function App() {
 
   // Synchronise l'état Firebase Auth SSO (OWNER_UID + email_verified) si Firebase est configuré.
   useEffect(() => {
-    if (!firebaseEstConfigure()) return;
+    if (!firebaseActif) return;
+    let actif = true;
     return ecouterAuthFirebase((user, autorise) => {
+      if (!actif) return;
       if (user && autorise) {
-        setConnecte(true);
-      } else if (user && !autorise) {
+        void tenterRestaurationSession()
+          .catch(() => false)
+          .then((ok) => {
+            if (!actif) return;
+            if (ok || estConnecte()) {
+              setConnecte(true);
+            } else {
+              effacerCachesSessionApp();
+              setConnecte(false);
+              setPret(false);
+            }
+            setAuthVerifiee(true);
+          });
+        return;
+      }
+      if (user && !autorise) {
         seDeconnecter();
         effacerCachesSessionApp();
         setConnecte(false);
         setPret(false);
-        setErreur(t('configIndisponible', langueCourante()));
+        setErreur(t('accesRefuse', langueCourante()));
+      } else {
+        effacerCachesSessionApp();
+        setConnecte(false);
+        setPret(false);
       }
+      setAuthVerifiee(true);
     });
-  }, []);
+  }, [firebaseActif]);
 
   // Restauration SILENCIEUSE au chargement (C28-14) : le cookie HttpOnly de session (posé au
   // premier consentement) rend un jeton frais sans clic ni popup — « se connecter une fois ».
   useEffect(() => {
+    if (firebaseActif) return;
     if (!connecte) {
       void tenterRestaurationSession().then((ok) => { if (ok) setConnecte(true); });
     }
@@ -157,9 +182,11 @@ export function App() {
   }
 
   function deconnexion() {
+    setErreur('');
     seDeconnecter();
     effacerCachesSessionApp();
     setConnecte(false);
+    setPret(false);
   }
 
   async function connexion() {
@@ -168,10 +195,24 @@ export function App() {
       // En réel la page NAVIGUE vers /api/login (le await n'y revient pas) ; en mode mock E2E
       // seConnecter pose le jeton bouchonné et on bascule l'état localement.
       await seConnecter();
-      setConnecte(estConnecte());
+      if (!firebaseActif || estConnecte()) {
+        setConnecte(estConnecte());
+      }
     } catch (e) {
       setErreur(String(e));
     }
+  }
+
+  if (!authVerifiee) {
+    return (
+      <div className="app connexion">
+        <div className="centre">
+          <p className="logo grand"><b>Drive</b>AI</p>
+          <p className="sous-titre">{t('sousTitre', langue)}</p>
+          <p className="chargement">{t('verificationSession', langue)}</p>
+        </div>
+      </div>
+    );
   }
 
   if (connecte && pret) {

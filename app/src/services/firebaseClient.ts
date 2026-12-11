@@ -5,10 +5,14 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
@@ -66,6 +70,8 @@ export function obtenirFirebaseBundle(overrideCfg?: FirebaseDriveAIConfig): Fire
     });
 
   const auth = getAuth(app);
+  void setPersistence(auth, browserLocalPersistence).catch(() => {});
+  void getRedirectResult(auth).catch(() => {});
   const db = getFirestore(app, cfg.firestoreDbId || 'driveai');
 
   let appCheck: AppCheck | null = null;
@@ -86,6 +92,12 @@ export function utilisateurEstProprietaire(user: Pick<User, 'uid' | 'emailVerifi
   return !expected || user.uid === expected;
 }
 
+const CODES_REPLI_REDIRECT = new Set([
+  'auth/popup-blocked',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported',
+]);
+
 export async function connecterFirebaseGoogle(): Promise<{
   idToken: string;
   oauthAccessToken: string | null;
@@ -94,11 +106,21 @@ export async function connecterFirebaseGoogle(): Promise<{
   const bundle = obtenirFirebaseBundle();
   if (!bundle) throw new Error('Firebase non configuré');
 
+  await setPersistence(bundle.auth, browserLocalPersistence).catch(() => {});
   const provider = new GoogleAuthProvider();
-  provider.addScope('https://www.googleapis.com/auth/drive');
-  provider.addScope('https://www.googleapis.com/auth/spreadsheets');
 
-  const cred = await signInWithPopup(bundle.auth, provider);
+  let cred;
+  try {
+    cred = await signInWithPopup(bundle.auth, provider);
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? '';
+    if (CODES_REPLI_REDIRECT.has(code)) {
+      await signInWithRedirect(bundle.auth, provider);
+      return { idToken: '', oauthAccessToken: null, uid: '' };
+    }
+    throw err;
+  }
+
   if (!utilisateurEstProprietaire(cred.user, bundle.config.ownerUid)) {
     await signOut(bundle.auth);
     throw new Error('Compte refusé : propriétaire non vérifié');

@@ -48,6 +48,7 @@ import {
   firebaseEstConfigure,
   obtenirJetonFirebaseId,
 } from './services/firebaseClient';
+import { lirePlagesDepuisMiroirFirestore } from './services/firestoreMirror';
 
 /* ---------- Mode E2E MOCK (captures d'écran CI) ---------- */
 
@@ -86,7 +87,8 @@ export async function seConnecter(): Promise<void> {
   if (MODE_MOCK) { ecrireJeton('jeton-mock-e2e'); return; } // jamais de redirection en CI
   if (firebaseEstConfigure()) {
     const res = await connecterFirebaseGoogle();
-    ecrireJeton(res.oauthAccessToken ?? res.idToken);
+    const jeton = res.idToken || res.oauthAccessToken;
+    if (jeton) ecrireJeton(jeton);
     return;
   }
   window.location.href = '/api/login';
@@ -109,7 +111,6 @@ let rafraichissementEnCours: Promise<ResultatRafraichissement> | null = null;
  */
 export async function tenterRestaurationSession(): Promise<boolean> {
   if (MODE_MOCK) return true; // aucun fetch en CI — l'app est déjà « connectée » (mock)
-  if (lireJeton() !== null) return true; // jeton d'onglet encore là (F5 dans l'heure)
   if (firebaseEstConfigure()) {
     const idToken = await obtenirJetonFirebaseId();
     if (idToken) {
@@ -118,6 +119,7 @@ export async function tenterRestaurationSession(): Promise<boolean> {
     }
     return false;
   }
+  if (lireJeton() !== null) return true; // jeton d'onglet encore là (F5 dans l'heure)
   const res = await rafraichirJetonDetail();
   return res.statut === 'ok';
 }
@@ -251,6 +253,9 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
       },
     });
     if (rep.status === 401) {
+      if (firebaseEstConfigure()) {
+        throw new Error('Accès Google API refusé (aucun jeton OAuth Drive/Sheets en mode SSO Firebase)');
+      }
       // Jeton d'accès périmé (~1 h) : rafraîchissement SILENCIEUX puis rejeu de la requête —
       // sûr, un 401 signifie que Google ne l'a PAS exécutée. Une seule tentative (anti-boucle).
       if (!rafraichiUneFois) {
@@ -311,6 +316,15 @@ export async function api<T>(url: string, options?: RequestInit): Promise<T> {
 /* ---------- Sheets (état DriveAI) ---------- */
 
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
+
+/** Vrai quand l'app tourne en mode miroir Firestore (`spreadsheetId` préfixé par `firestore:`). */
+export function estModeMiroirFirestore(): boolean {
+  try {
+    return lireConfig().spreadsheetId.startsWith('firestore:');
+  } catch {
+    return false;
+  }
+}
 
 // Cache de LECTURE (60 s) : changer d'onglet ne recharge pas tout — les vues repartagent la même
 // photo de l'état (le moteur n'écrit que par ticks de 5 min ; les écritures de l'APP l'invalident).
@@ -391,6 +405,19 @@ export async function lirePlagesEnLot(
     return resultat;
   }
 
+  if (estModeMiroirFirestore()) {
+    const donneesMiroir = await lirePlagesDepuisMiroirFirestore(
+      aLire.map(({ onglet, plage }) => ({ onglet, plage })),
+    );
+    const horodatage = Date.now();
+    for (const { cle } of aLire) {
+      const donnees = donneesMiroir[cle] ?? [];
+      cachePlages.set(cle, { t: horodatage, donnees });
+      resultat[cle] = donnees;
+    }
+    return resultat;
+  }
+
   const { spreadsheetId } = lireConfig();
   const params = aLire
     .map(({ onglet, plage }) => `ranges=${encodeURIComponent(`'${onglet}'!${plage}`)}`)
@@ -409,6 +436,10 @@ export async function lirePlagesEnLot(
 
 async function lirePlageDirecte(onglet: string, plage: string): Promise<string[][]> {
   if (MODE_MOCK) return plageMock(onglet, plage);
+  if (estModeMiroirFirestore()) {
+    const lot = await lirePlagesDepuisMiroirFirestore([{ onglet, plage }]);
+    return lot[`${onglet}!${plage}`] ?? [];
+  }
   const { spreadsheetId } = lireConfig();
   const r = await api<{ values?: string[][] }>(
     `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`${onglet}!${plage}`)}`,
@@ -426,11 +457,18 @@ async function lirePlageDirecte(onglet: string, plage: string): Promise<string[]
  * qui croît fige l'UI »). L'API ne renvoie que les lignes non vides : coût inchangé (~4 req/min).
  */
 export async function lireProgressionLive(): Promise<string[][]> {
+  if (estModeMiroirFirestore()) {
+    const lot = await lirePlagesDepuisMiroirFirestore([{ onglet: 'Progression', plage: 'A2:D' }]);
+    return lot['Progression!A2:D'] ?? [];
+  }
   return lirePlageDirecte('Progression', 'A2:M');
 }
 
 /** Écrit UNE cellule (ex. Statut d'une entité → « validée »). */
 export async function ecrireCellule(onglet: string, cellule: string, valeur: string): Promise<void> {
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    throw new Error('Écriture directe Sheets indisponible en mode miroir Firestore');
+  }
   viderCachePlages(onglet); // l'onglet vient de changer — ses lecteurs doivent relire (les autres non)
   const { spreadsheetId } = lireConfig();
   await api(
@@ -451,6 +489,9 @@ export async function ecrireColonnePlage(
   valeurs: string[],
 ): Promise<void> {
   if (valeurs.length === 0) return;
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    throw new Error('Écriture directe Sheets indisponible en mode miroir Firestore');
+  }
   viderCachePlages(onglet);
   const { spreadsheetId } = lireConfig();
   const plage = `${onglet}!${colonne}${debut}:${colonne}${debut + valeurs.length - 1}`;
@@ -462,6 +503,9 @@ export async function ecrireColonnePlage(
 
 /** Ajoute une ligne en fin d'onglet (ex. Corrections → few-shot du moteur). */
 export async function ajouterLigne(onglet: string, ligne: (string | number)[]): Promise<void> {
+  if (!MODE_MOCK && estModeMiroirFirestore()) {
+    throw new Error('Écriture directe Sheets indisponible en mode miroir Firestore');
+  }
   viderCachePlages(onglet);
   const { spreadsheetId } = lireConfig();
   await api(
